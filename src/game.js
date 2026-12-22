@@ -4,7 +4,7 @@ import { sfx } from './audio.js';
 import { line } from './lines.js';
 import { keysHTML } from './keys.js';
 
-export const MIN_PER_SEC = 4; // game minutes per real second (a day ≈ 6 real minutes)
+export const MIN_PER_SEC = 2.5; // game minutes per real second (a day ≈ 9.6 real minutes)
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export const S = {
@@ -28,6 +28,7 @@ export const S = {
   chore: null, // { type: 'mow' | 'trash', deadline }
   workedToday: false,
   missedWork: 0,
+  strikesFixed: true,
   choresDone: 0,
   spent: 0,
   earned: 0, // from the neighbors and from the hole
@@ -329,6 +330,8 @@ export function saveState() {
 }
 export function loadState(d) {
   Object.assign(S, d.S);
+  // Saves from before the 5 PM fix counted worked shifts as missed: wipe those strikes once.
+  if (!d.S.strikesFixed) { S.missedWork = 0; S.strikesFixed = true; }
   S.over = false;
   S.anxiety = 0;
   for (const n of api.world.npcs) {
@@ -902,8 +905,9 @@ function officeMenu() {
       sub: `${fmtDur(mins)} · Money + · Energy − · Stress +`,
       act: () => {
         if (Math.random() < 0.4) { addStat('anxiety', 25); UI.toast('Linda from HR said "Good morning, Ben!" He said "You too."', 'bad'); }
+        // Clocked in now: the shift runs the clock through 5 PM, when the boss checks who showed up.
+        S.workedToday = true;
         activity(mins, () => {
-          S.workedToday = true;
           S.money += pay;
           addStat('energy', -3 * hours);
           addStat('stress', 2.5 * hours);
