@@ -718,7 +718,7 @@ window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
 let camYaw = 0;
-let camPitch = 0.3;
+let camPitch = 0.15;
 let camDist = 6;
 let dragging = false;
 const canvas = renderer.domElement;
@@ -1570,7 +1570,7 @@ function updateCamera(dt) {
   // after that the player is free to drag it anywhere.
   const mode = player.inCar ? 'car' : inside ? 'inside' : 'foot';
   if (mode !== updateCamera.mode) {
-    if (mode === 'inside') camPitch = Math.max(camPitch, 0.95);
+    if (mode === 'inside') camPitch = Math.max(camPitch, 0.3);
     if (mode === 'car') camPitch = Math.min(camPitch, 0.45);
     updateCamera.mode = mode;
   }
