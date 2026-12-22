@@ -222,19 +222,41 @@ function makeSimpleHead(o, skin, hair) {
   const iris = mat(o.eyes ?? 0x3a6ea8, { roughness: 0.2 });
   const pupil = mat(0x111111, { roughness: 0.2 });
   const browMat = mat(o.brow ?? o.hair ?? 0x6b5035);
-  for (const sx of [-1, 1]) {
-    head.add(ball(0.034, white, sx * 0.075, 0.03, 0.185, 1, 0.8, 0.6));
-    head.add(ball(0.019, iris, sx * 0.075, 0.03, 0.203));
-    head.add(ball(0.009, pupil, sx * 0.075, 0.03, 0.218));
-    const brow = capsule(0.011, 0.085, browMat, sx * 0.078, 0.085, 0.197);
-    brow.rotation.z = Math.PI / 2 + sx * 0.12;
-    head.add(brow);
+  if (o.anime) {
+    // Anime styling: huge glossy eyes with highlights, a tiny nose and mouth, and a blush.
+    const shine = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const blush = mat(0xff8fa8, { roughness: 1, transparent: true, opacity: 0.55 });
+    for (const sx of [-1, 1]) {
+      head.add(ball(0.05, white, sx * 0.082, 0.015, 0.168, 0.95, 1.25, 0.6));
+      head.add(ball(0.036, iris, sx * 0.082, 0.012, 0.186, 0.95, 1.3, 0.55));
+      head.add(ball(0.018, pupil, sx * 0.082, 0.008, 0.2, 1, 1.4, 0.5));
+      head.add(ball(0.011, shine, sx * 0.082 + 0.014, 0.036, 0.206));
+      head.add(ball(0.006, shine, sx * 0.082 - 0.012, -0.012, 0.207));
+      const lash = capsule(0.006, 0.085, pupil, sx * 0.082, 0.078, 0.188);
+      lash.rotation.z = Math.PI / 2 - sx * 0.18;
+      head.add(lash);
+      head.add(ball(0.03, blush, sx * 0.125, -0.05, 0.158, 1.2, 0.6, 0.4));
+    }
+    head.add(ball(0.012, skin, 0, -0.035, 0.208));
+    const smile = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.007, 10, 20, Math.PI), mat(0xb8455a));
+    smile.rotation.z = Math.PI;
+    smile.position.set(0, -0.082, 0.19);
+    head.add(smile);
+  } else {
+    for (const sx of [-1, 1]) {
+      head.add(ball(0.034, white, sx * 0.075, 0.03, 0.185, 1, 0.8, 0.6));
+      head.add(ball(0.019, iris, sx * 0.075, 0.03, 0.203));
+      head.add(ball(0.009, pupil, sx * 0.075, 0.03, 0.218));
+      const brow = capsule(0.011, 0.085, browMat, sx * 0.078, 0.085, 0.197);
+      brow.rotation.z = Math.PI / 2 + sx * 0.12;
+      head.add(brow);
+    }
+    head.add(ball(0.035, skin, 0, -0.02, 0.215, 1, 1.15, 1));
+    const smile = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.011, 12, 28, Math.PI), mat(0x8a3b3b));
+    smile.rotation.z = Math.PI;
+    smile.position.set(0, -0.08, 0.188);
+    head.add(smile);
   }
-  head.add(ball(0.035, skin, 0, -0.02, 0.215, 1, 1.15, 1));
-  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.011, 12, 28, Math.PI), mat(0x8a3b3b));
-  smile.rotation.z = Math.PI;
-  smile.position.set(0, -0.08, 0.188);
-  head.add(smile);
 
   const cap = new THREE.Mesh(new THREE.SphereGeometry(0.212, 48, 24, 0, Math.PI * 2, 0, Math.PI * 0.5), hair);
   cap.scale.set(1.03, 1.18, 1.08);
@@ -247,12 +269,40 @@ function makeSimpleHead(o, skin, hair) {
     cap.position.set(0, 0.02, -0.01);
   }
   head.add(cap);
-  if (o.hairStyle === 'long') {
+  if (o.hairStyle === 'long' || o.hairStyle === 'twintails') {
     const back = capsule(0.19, 0.62, hair, 0, -0.2, -0.1);
     back.scale.set(1.12, 1, 0.55);
     head.add(back);
   }
   if (o.hairStyle === 'bun') head.add(ball(0.09, hair, 0, 0.16, -0.2));
+  if (o.anime) {
+    // Spiky bangs across the forehead, side locks framing the face, and one stray strand on top.
+    for (let i = -3; i <= 3; i++) {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.15, 10), hair);
+      spike.position.set(i * 0.045, 0.125 - Math.abs(i) * 0.008, 0.185 - Math.abs(i) * 0.012);
+      spike.rotation.set(Math.PI + 0.22, 0, i * 0.07);
+      head.add(spike);
+    }
+    for (const sx of [-1, 1]) {
+      const lock = capsule(0.032, 0.26, hair, sx * 0.19, -0.08, 0.07);
+      lock.rotation.z = sx * 0.08;
+      head.add(lock);
+    }
+    const ahoge = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.14, 8), hair);
+    ahoge.position.set(0.02, 0.29, 0);
+    ahoge.rotation.z = -0.5;
+    head.add(ahoge);
+  }
+  if (o.hairStyle === 'twintails') {
+    const tie = mat(o.ribbon ?? 0xffffff, { roughness: 0.6 });
+    for (const sx of [-1, 1]) {
+      head.add(ball(0.045, tie, sx * 0.21, 0.13, -0.06));
+      const tail = capsule(0.07, 0.62, hair, sx * 0.3, -0.2, -0.08);
+      tail.rotation.z = sx * 0.22;
+      tail.scale.set(1, 1, 0.8);
+      head.add(tail);
+    }
+  }
   if (o.mustache) {
     const ms = capsule(0.018, 0.13, hair, 0, -0.05, 0.208);
     ms.rotation.z = Math.PI / 2;

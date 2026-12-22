@@ -571,7 +571,59 @@ function poop(onDone) {
   });
 }
 
-G.init({ world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat, shower, poop });
+// Ben at his battlestation: chair pulled in, hammering the keyboard, then a win.
+function playWoW(onDone) {
+  const chair = world.pcChair;
+  const homeZ = chair.position.z;
+  const seatZ = -18.55;
+  const screen = world.pcScreen;
+  const glow = screen.emissive.clone();
+  const hue = new THREE.Color();
+  chair.position.z = seatZ;
+  stage({
+    pos: new THREE.Vector3(chair.position.x, 0, seatZ), y: -0.27, heading: Math.PI, time: 8,
+    cam: [0.75, 0.5, 3.3],
+    onDone() {
+      onDone();
+      setTimeout(() => { chair.position.z = homeZ; screen.emissive.copy(glow); screen.emissiveIntensity = 1.2; }, 470);
+    },
+    pose(a, u, dt) {
+      const sm = THREE.MathUtils.smoothstep;
+      const win = sm(u, 0.8, 0.85) * (1 - sm(u, 0.95, 1));
+      const tense = sm(u, 0.45, 0.55) * (1 - sm(u, 0.74, 0.8)); // the boss fight
+      const lean = 0.12 + 0.14 * tense - 0.2 * win;
+      ben.group.rotation.x = lean;
+      ben.legL.rotation.x = ben.legR.rotation.x = -Math.PI / 2 + 0.05 - lean;
+      ben.kneeL.rotation.x = ben.kneeR.rotation.x = 1.45;
+      // Left hand taps the keys; right hand slides the mouse about.
+      const rate = 16 + 12 * tense;
+      const tap = Math.max(0, Math.sin(a.t * rate)) * 0.035;
+      reach(ben.armL, ben.elbowL, -0.31 + tap, 0.4 + Math.sin(a.t * 3.1) * 0.03);
+      reach(ben.armR, ben.elbowR, -0.31, 0.42 + Math.sin(a.t * (5 + 6 * tense)) * 0.05);
+      // The win: both fists in the air.
+      const pump = Math.sin(a.t * 12) * 0.1 * win;
+      ben.armL.rotation.x += (-2.8 + pump - ben.armL.rotation.x) * win;
+      ben.armR.rotation.x += (-2.8 - pump - ben.armR.rotation.x) * win;
+      ben.elbowL.rotation.x += (-0.5 - ben.elbowL.rotation.x) * win;
+      ben.elbowR.rotation.x += (-0.5 - ben.elbowR.rotation.x) * win;
+      ben.head.rotation.x = 0.1 + 0.1 * tense - 0.35 * win;
+      ben.head.rotation.y = Math.sin(a.t * 0.9) * 0.12 * (1 - win); // eyes flicking between the two monitors
+      // The monitors flash with spell effects.
+      screen.emissive.copy(hue.setHSL((a.t * (0.25 + 0.6 * tense)) % 1, 0.7, 0.5)).lerp(glow, 0.45);
+      screen.emissiveIntensity = 1.2 + Math.sin(a.t * 23) * 0.35 * (0.4 + tense) + win;
+      a.keyCd = (a.keyCd ?? 0) - dt;
+      if (a.keyCd <= 0 && win < 0.5) { a.keyCd = 0.07 + Math.random() * (0.16 - 0.1 * tense); sfx.key(); }
+      const say = (n, at, text, sound) => {
+        if (a.fired === n && u > at) { a.fired++; UI.toast(text); if (sound) sound(); }
+      };
+      say(0, 0.1, 'Ben: "Okay. Buffs up. Everybody stack on me."');
+      say(1, 0.5, 'Ben: "Heals. HEALS. Who is healing?!"');
+      say(2, 0.82, 'Ben: "LOOT! FINALLY!"', sfx.loot);
+    },
+  });
+}
+
+G.init({ swoon, world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat, shower, poop, playWoW });
 const interactables = G.buildInteractables();
 
 // Speech-bubble anchors: a point just above each character's head.
@@ -580,8 +632,18 @@ UI.setSpeakers({
   Ben: above(() => (player.inCar ? car.pos : player.pos), 2.0),
   Mom: above(() => world.mom.group.position, 1.95),
   Dad: above(() => world.dad.group.position, 1.65),
+  ...Object.fromEntries(world.npcs.filter((n) => n.friendly).map((n) => [n.name, above(() => n.h.group.position, 1.95)])),
 });
 for (const n of world.npcs) n.anchor = above(() => n.h.group.position, 1.95);
+
+/** Pink sparkles drifting up from Ben: he is smitten. */
+function swoon() {
+  sfx.heart();
+  for (let i = 0; i < 14; i++) {
+    spawn(player.pos.clone().add(_v.set((Math.random() - 0.5) * 0.7, 1.5 + Math.random() * 0.5, (Math.random() - 0.5) * 0.7)),
+      (Math.random() - 0.5) * 0.5, 0.7 + Math.random() * 0.6, (Math.random() - 0.5) * 0.5, i % 2 ? 0xff6fa5 : 0xffb3d1, 1.1 + Math.random() * 0.5, 0.05, -0.3);
+  }
+}
 if (import.meta.env.DEV) window.__ben = { S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
 
 // ---------------- Input ----------------
@@ -803,8 +865,22 @@ function updateNPCs(dt) {
       g.rotation.y = Math.atan2(me.x - g.position.x, me.z - g.position.z) * (g.position.distanceTo(me) < 10 ? 1 : 0);
     }
     const d = g.position.distanceTo(me);
-    nearest = Math.min(nearest, d);
     n.waveCd -= dt;
+    if (n.friendly) {
+      // The neighbors never make Ben anxious. They make him feel other things.
+      if (!player.inCar && d < 5 && n.waveCd <= 0) {
+        n.waveCd = 25;
+        n.h.armR.rotation.x = -2.6;
+        setTimeout(() => { n.h.armR.rotation.x = 0; }, 1200);
+        G.addStat('fun', 4);
+        G.addStat('stress', -4);
+        swoon();
+        UI.toast(`${n.name}: "${pick(['Ben! Good morning~!', 'Oh, hi Ben! Nice weather, huh?', 'Hey neighbor! How\'s the computer stuff going?', 'Ben! I was hoping I\'d see you today!'])}"`);
+        UI.toast(`Ben: "${pick(['(She knows my name. She KNOWS my NAME.)', '(Be cool. You are a cool, normal neighbor.)', `(One day I will tell ${n.name}. Not today. But one day.)`, '(I would mow a thousand lawns for her.)'])}"`);
+      }
+      continue;
+    }
+    nearest = Math.min(nearest, d);
     if (!player.inCar && d < 4 && n.waveCd <= 0) {
       n.waveCd = 15;
       n.h.armR.rotation.x = -2.6;

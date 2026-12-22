@@ -250,5 +250,8 @@ export const sfx = {
   shower: (secs) => { noise(secs, { vol: 0.09, filter: 'highpass', freq: 2600, attack: 0.3 }); noise(secs, { vol: 0.05, filter: 'bandpass', freq: 900, q: 0.4, attack: 0.3 }); },
   plop: () => tone(240, 0.12, { vol: 0.16, slideTo: 80 }),
   flush: () => { noise(1.8, { vol: 0.22, filter: 'lowpass', freq: 1600, slideTo: 180, attack: 0.05 }); tone(180, 1.2, { vol: 0.05, slideTo: 60, delay: 0.3 }); },
+  key: () => noise(0.025, { vol: 0.07, filter: 'bandpass', freq: 2400 + Math.random() * 1200, q: 2 }),
+  loot: () => [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.3, { type: 'triangle', vol: 0.08, delay: i * 0.07 })),
+  heart: () => [659, 880, 1319].forEach((f, i) => tone(f, 0.35, { vol: 0.07, delay: i * 0.09 })),
   gameOver: () => [392, 370, 349, 262].forEach((f, i) => tone(f, 0.5, { type: 'triangle', vol: 0.1, delay: i * 0.3 })),
 };

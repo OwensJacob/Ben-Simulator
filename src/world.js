@@ -242,6 +242,8 @@ export function buildWorld(scene) {
   chair.add(box(0.6, 0.12, 0.6, chairMat, 0, 0.5, 0), box(0.6, 0.9, 0.12, chairMat, 0, 1.0, 0.28), cyl(0.05, 0.05, 0.45, mat(0x111111), 0, 0.22, 0));
   chair.position.set(-5.4, 0, -18.2);
   add(chair);
+  W.pcChair = chair;
+  W.pcScreen = screen;
   W.spots.pc = new THREE.Vector3(-5.4, 0, -18);
   add(box(3, 0.02, 2.2, pbr('fabric', { color: 0x67489e, bump: 2 }), -6.3, 0.11, -15.2)); // rug
   // Laundry: a heap on the floor that Ben can carry to the shelf.
@@ -536,6 +538,18 @@ export function buildWorld(scene) {
     add(h.group);
     W.npcs.push({ h, ...r, dir: i % 2 ? 1 : -1, walkT: i, waveCd: 0 });
   });
+
+  // ---- The neighbors: Hana and Yuki, who Ben is hopelessly (and silently) in love with ----
+  const neighbors = [
+    { name: 'Hana', x: -31.6, look: { hair: 0xff8fc4, eyes: 0x3fb7c9, dress: 0x7fd8c0, shirt: 0xffffff, skin: 0xfbe0cf, hairStyle: 'twintails', ribbon: 0xffe066 } },
+    { name: 'Yuki', x: 36.4, look: { hair: 0x6fa8ff, eyes: 0x8a5ad8, dress: 0x6a4fb5, shirt: 0xf4ecff, skin: 0xf8dccb, hairStyle: 'long' } },
+  ];
+  for (const nb of neighbors) {
+    const h = makeHumanoid({ ...nb.look, pants: nb.look.skin, anime: true, width: 0.86 });
+    h.group.position.set(nb.x, 0, -2.5);
+    add(h.group);
+    W.npcs.push({ h, ax: nb.x, bx: nb.x, z: -2.5, speed: 0, dir: 1, walkT: 0, waveCd: 0, friendly: true, name: nb.name, chatAt: -999 });
+  }
 
   return W;
 }

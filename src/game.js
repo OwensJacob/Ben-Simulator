@@ -265,13 +265,13 @@ function pcMenu() {
     },
     {
       label: 'Play WoW', sub: '8 hr · Fun MAX · Stress −−− · everything else suffers',
-      act: () => activity(480, () => { S.fun = 100; addStat('stress', -35); addStat('energy', S.upgrades.chair ? -4 : -12); addStat('hygiene', -10); },
+      act: () => api.playWoW(() => activity(480, () => { S.fun = 100; addStat('stress', -35); addStat('energy', S.upgrades.chair ? -4 : -12); addStat('hygiene', -10); },
         pick([
           'Eight hours later: one raid cleared, zero loot for Ben. He regrets nothing.',
           '"Just one more quest" turned into eight hours. Ben\'s guild thinks he is 22.',
           'Ben wiped on the same boss for six hours, then got the mount. Best day of his year.',
           'Ben emerged blinking. The sun has moved. His guildmates are the only people who understand him.',
-        ])),
+        ]))),
     },
     {
       label: 'Browse tech forums', sub: '30 min · Fun + · Stress −',
@@ -327,6 +327,39 @@ function toiletMenu() {
       label: 'Poop', sub: `${urgent ? '15' : '30'} min · Bladder +++ · Stress − · Fun +`,
       act: () => api.poop(() => activity(urgent ? 15 : 30, () => { S.bladder = 100; addStat('stress', -6); addStat('fun', 6); addStat('hygiene', -4); },
         pick(['Ben read three whole forum threads in there.', 'Ben emerged a new man. Light a candle.', 'Mom knocked twice. Ben said "OCCUPIED" both times.']))),
+    },
+  ]);
+}
+
+const NEIGHBOR_CHAT = {
+  Hana: [
+    'Hana showed Ben her new drawing tablet. He explained the drivers for ten minutes. She listened to all of it.',
+    'Hana asked what games Ben plays. He said "a few". He has 9,000 hours in one of them.',
+    'Hana laughed at Ben\'s joke. He will replay this moment for a decade.',
+  ],
+  Yuki: [
+    'Yuki asked Ben to look at her router. It was unplugged. She called him a genius anyway.',
+    'Yuki said she likes football too. Ben forgot every team name he has ever known.',
+    'Yuki said "see you tomorrow, Ben." Tomorrow cannot come fast enough.',
+  ],
+};
+
+function neighborMenu(n) {
+  const recent = S.dayCount * 1440 + S.minutes - n.chatAt < 180;
+  UI.menu(n.name, `Ben's neighbor. He is completely calm around her. Suspiciously calm.`, [
+    {
+      label: recent ? 'You just talked. Play it cool.' : `Talk to ${n.name}`, sub: recent ? 'Try again in a few hours' : '20 min · Fun ++ · Stress −−',
+      disabled: recent,
+      act: () => activity(20, () => {
+        n.chatAt = S.dayCount * 1440 + S.minutes;
+        addStat('fun', 18);
+        addStat('stress', -15);
+        api.swoon();
+      }, pick(NEIGHBOR_CHAT[n.name])),
+    },
+    {
+      label: 'Tell her how you feel', sub: 'Absolutely not',
+      act: () => UI.toast(`Ben: "${pick(['(...Nope. Maybe when I\'m 40.)', '(The words are RIGHT THERE. They will stay there.)', `"So, uh. Nice... siding." (Nailed it.)`])}"`),
     },
   ]);
 }
@@ -548,6 +581,11 @@ export function buildInteractables() {
     { pos: W.spots.pc, r: 1.6, when: 'foot', label: () => 'Use the gaming PC', act: pcMenu },
     { pos: W.spots.couch, r: 1.8, when: 'foot', label: () => (footballOn() ? 'Watch the football game 🏈' : 'Sit on the couch'), act: couchMenu },
     { pos: W.spots.bed, r: 1.8, when: 'foot', label: () => 'Go to bed', act: bedMenu },
+    ...W.npcs.filter((n) => n.friendly).map((n) => ({
+      pos: n.h.group.position, r: 2.2, when: 'foot',
+      label: () => (P.carrying ? null : `Chat with ${n.name}`),
+      act: () => neighborMenu(n),
+    })),
     { pos: W.spots.shower, r: 1.4, when: 'foot', label: () => (P.carrying ? null : 'Take a shower'), act: showerMenu },
     { pos: W.spots.toilet, r: 1.2, when: 'foot', label: () => (P.carrying ? null : 'Use the toilet'), act: toiletMenu },
     { pos: W.spots.fridge, r: 1.6, when: 'foot', label: () => 'Open the fridge', act: fridgeMenu },
