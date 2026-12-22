@@ -1586,10 +1586,11 @@ function updateCamera(dt) {
   updateCamera.d = THREE.MathUtils.lerp(updateCamera.d ?? dist, dist, Math.min(1, dt * 4));
   const p = updateCamera.p;
   const d = updateCamera.d;
-  // On foot the camera sits over Ben's right shoulder, so the crosshair is clear of his head.
+  // On foot the camera sits over Ben's left shoulder, more so the closer it is zoomed in,
+  // so the crosshair is clear of his head.
   const side = player.inCar ? 0 : THREE.MathUtils.clamp((9 - d) / 5, 0, 1) * 0.65;
-  const tx = target.x + Math.cos(camYaw) * side;
-  const tz = target.z - Math.sin(camYaw) * side;
+  const tx = target.x - Math.cos(camYaw) * side;
+  const tz = target.z + Math.sin(camYaw) * side;
   const ty = target.y + (player.inCar ? 1.2 : 1.55);
   camera.position.set(
     tx + Math.sin(camYaw) * Math.cos(p) * d,
