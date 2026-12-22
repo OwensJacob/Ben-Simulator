@@ -1,5 +1,6 @@
 // DOM HUD: stat bars, clock, toasts, prompts, menus and screen fades.
 import { sfx } from './audio.js';
+import benFaceUrl from './assets/ben-face.jpg';
 
 const $ = (id) => document.getElementById(id);
 
@@ -110,6 +111,42 @@ export function updateBubbles(camera) {
   }
 }
 
+// ---------------- Speaker portraits for the popups ----------------
+/** A small cartoon face as an SVG data URL. */
+function face({ skin, hair, style = 'short', bg = '#3a4458', glasses, mustache, anime, eye = '#2a2018' }) {
+  const back = {
+    long: `<path d="M12 34 Q12 8 32 8 Q52 8 52 34 L54 60 L10 60 Z" fill="${hair}"/>`,
+    twintails: `<ellipse cx="9" cy="38" rx="7" ry="17" fill="${hair}"/><ellipse cx="55" cy="38" rx="7" ry="17" fill="${hair}"/>`,
+    bun: `<circle cx="32" cy="9" r="8" fill="${hair}"/>`,
+  }[style] ?? '';
+  const top = style === 'receding'
+    ? `<path d="M15 30 Q13 16 22 15 Q20 22 21 28 Z M49 30 Q51 16 42 15 Q44 22 43 28 Z" fill="${hair}"/>`
+    : anime
+      ? `<path d="M14 32 Q12 9 32 9 Q52 9 50 32 L45 22 L41 31 L36 21 L31 31 L26 21 L21 31 L18 23 Z" fill="${hair}"/>`
+      : `<path d="M14 30 Q12 10 32 10 Q52 10 50 30 Q44 18 32 18 Q20 18 14 30 Z" fill="${hair}"/>`;
+  const eyes = anime
+    ? `<ellipse cx="24" cy="35" rx="4.2" ry="5.4" fill="${eye}"/><ellipse cx="40" cy="35" rx="4.2" ry="5.4" fill="${eye}"/><circle cx="25.5" cy="33" r="1.6" fill="#fff"/><circle cx="41.5" cy="33" r="1.6" fill="#fff"/><ellipse cx="19" cy="42" rx="4" ry="2" fill="#ff9aa8" opacity=".7"/><ellipse cx="45" cy="42" rx="4" ry="2" fill="#ff9aa8" opacity=".7"/>`
+    : `<circle cx="25" cy="34" r="2.4" fill="${eye}"/><circle cx="39" cy="34" r="2.4" fill="${eye}"/>`;
+  const extras = (glasses ? `<g fill="none" stroke="#222" stroke-width="1.6"><circle cx="25" cy="34" r="5.5"/><circle cx="39" cy="34" r="5.5"/><path d="M30.5 34 H33.5"/></g>` : '')
+    + (mustache ? `<path d="M24 44 Q32 39 40 44 Q32 46 24 44 Z" fill="${hair}"/>` : '');
+  const mouth = mustache ? '' : `<path d="M27 45 Q32 ${anime ? 50 : 48} 37 45" fill="none" stroke="#7a3b2e" stroke-width="1.8" stroke-linecap="round"/>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${bg}"/>${back}<path d="M14 64 Q14 52 32 52 Q50 52 50 64 Z" fill="${hair === '#b5b5b5' ? '#7a2f2f' : '#55607a'}"/><ellipse cx="32" cy="34" rx="17" ry="19" fill="${skin}"/>${top}${eyes}${extras}${mouth}</svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+const PORTRAITS = {
+  Ben: benFaceUrl,
+  Mom: face({ skin: '#efc7a8', hair: '#a9a9a9', style: 'bun', bg: '#5a4470', eye: '#5a6e4a' }),
+  Dad: face({ skin: '#e9bf9d', hair: '#b5b5b5', style: 'receding', glasses: true, mustache: true, bg: '#5a3a3a' }),
+  Hana: face({ skin: '#f8d8c4', hair: '#ff8fc0', style: 'twintails', anime: true, eye: '#c2408a', bg: '#ffd6e8' }),
+  Yuki: face({ skin: '#f8dccb', hair: '#6fa8ff', style: 'long', anime: true, eye: '#3a62c8', bg: '#d6e6ff' }),
+  Woman: face({ skin: '#e8b894', hair: '#5a3018', style: 'long', bg: '#8a4a66' }),
+  Barista: face({ skin: '#c68a62', hair: '#2a1a10', style: 'bun', bg: '#5a4030' }),
+  Guy: face({ skin: '#d9a47c', hair: '#2a2018', bg: '#35584a' }),
+  'Big Al': face({ skin: '#e2b08a', hair: '#3a3a3a', style: 'receding', mustache: true, bg: '#5a1f1f' }),
+  Boss: face({ skin: '#f0c8a8', hair: '#6a6a6a', glasses: true, bg: '#2f3f66' }),
+};
+PORTRAITS['Boss email'] = PORTRAITS.Boss;
+
 export function toast(text, kind = '') {
   // Lines written as `Name: "speech"` go to that character's bubble when they are in view.
   const m = /^(\w+): (.+)$/s.exec(text);
@@ -120,7 +157,23 @@ export function toast(text, kind = '') {
   const box = $('toasts');
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
-  el.textContent = text;
+  // `Name: "speech"` from someone we have a face for gets a portrait and a name tag.
+  const who = /^([A-Z][\w' ]{1,12}): (.+)$/s.exec(text);
+  if (who && PORTRAITS[who[1]]) {
+    el.classList.add('spoken');
+    const img = document.createElement('img');
+    img.src = PORTRAITS[who[1]];
+    img.alt = '';
+    const body = document.createElement('div');
+    const name = document.createElement('b');
+    name.textContent = who[1];
+    const words = document.createElement('span');
+    words.textContent = who[2];
+    body.append(name, words);
+    el.append(img, body);
+  } else {
+    el.textContent = text;
+  }
   box.appendChild(el);
   while (box.children.length > 4) box.firstChild.remove();
   setTimeout(() => el.classList.add('out'), 5200);
