@@ -181,7 +181,21 @@ function dropCarried(returnHome) {
 // ---- Particles (grass clippings, exhaust, sweat) ----
 const parts = [];
 const partGeo = new THREE.BoxGeometry(1, 1, 1);
-function spawn(pos, vx, vy, vz, color, life, size, grav = 9) {
+// A puffy heart, one unit tall, for when Ben is smitten.
+const heartGeo = (() => {
+  const h = new THREE.Shape();
+  h.moveTo(0, -0.5);
+  h.bezierCurveTo(-0.15, -0.3, -0.6, -0.05, -0.6, 0.22);
+  h.bezierCurveTo(-0.6, 0.48, -0.36, 0.56, -0.24, 0.56);
+  h.bezierCurveTo(-0.1, 0.56, 0, 0.46, 0, 0.36);
+  h.bezierCurveTo(0, 0.46, 0.1, 0.56, 0.24, 0.56);
+  h.bezierCurveTo(0.36, 0.56, 0.6, 0.48, 0.6, 0.22);
+  h.bezierCurveTo(0.6, -0.05, 0.15, -0.3, 0, -0.5);
+  const geo = new THREE.ExtrudeGeometry(h, { depth: 0.16, bevelEnabled: true, bevelSize: 0.08, bevelThickness: 0.08, bevelSegments: 4, curveSegments: 16 });
+  geo.translate(0, 0, -0.08);
+  return geo;
+})();
+function spawn(pos, vx, vy, vz, color, life, size, grav = 9, heart = false) {
   let p = parts.find((q) => q.life <= 0);
   if (!p) {
     if (parts.length >= 160) return;
@@ -192,8 +206,12 @@ function spawn(pos, vx, vy, vz, color, life, size, grav = 9) {
   p.mesh.visible = true;
   p.mesh.position.copy(pos);
   p.mesh.scale.setScalar(size);
+  p.heart = heart;
+  p.size = size;
+  p.mesh.geometry = heart ? heartGeo : partGeo;
   p.mesh.rotation.set(Math.random() * 3, Math.random() * 3, 0);
   p.mesh.material.color.set(color);
+  p.mesh.material.emissive.set(heart ? color : 0x000000).multiplyScalar(0.45);
   p.vel.set(vx, vy, vz);
   p.life = p.max = life;
   p.grav = grav;
@@ -205,6 +223,13 @@ function updateParticles(dt) {
     p.vel.y -= p.grav * dt;
     p.mesh.position.addScaledVector(p.vel, dt);
     p.mesh.material.opacity = Math.min(1, (p.life / p.max) * 2);
+    if (p.heart) {
+      // Hearts face the camera, sway as they rise, and pop in with a little beat.
+      const age = p.max - p.life;
+      p.mesh.quaternion.copy(camera.quaternion);
+      p.mesh.rotateZ(Math.sin(age * 4 + p.max * 20) * 0.25);
+      p.mesh.scale.setScalar(p.size * Math.min(1, age * 6) * (1 + Math.sin(age * 11) * 0.12));
+    }
     if (p.life <= 0 || p.mesh.position.y < 0) { p.life = 0; p.mesh.visible = false; }
   }
 }
@@ -639,9 +664,10 @@ for (const n of world.npcs) n.anchor = above(() => n.h.group.position, 1.95);
 /** Pink sparkles drifting up from Ben: he is smitten. */
 function swoon() {
   sfx.heart();
-  for (let i = 0; i < 14; i++) {
-    spawn(player.pos.clone().add(_v.set((Math.random() - 0.5) * 0.7, 1.5 + Math.random() * 0.5, (Math.random() - 0.5) * 0.7)),
-      (Math.random() - 0.5) * 0.5, 0.7 + Math.random() * 0.6, (Math.random() - 0.5) * 0.5, i % 2 ? 0xff6fa5 : 0xffb3d1, 1.1 + Math.random() * 0.5, 0.05, -0.3);
+  for (let i = 0; i < 9; i++) {
+    spawn(player.pos.clone().add(_v.set((Math.random() - 0.5) * 0.8, 1.6 + Math.random() * 0.5, (Math.random() - 0.5) * 0.8)),
+      (Math.random() - 0.5) * 0.4, 0.5 + Math.random() * 0.5, (Math.random() - 0.5) * 0.4,
+      [0xff3d7f, 0xff6fa5, 0xffa0c4][i % 3], 1.4 + Math.random() * 0.8, 0.09 + Math.random() * 0.06, -0.25, true);
   }
 }
 if (import.meta.env.DEV) window.__ben = { S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
