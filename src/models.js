@@ -452,6 +452,32 @@ export function animateWalk(h, t, amount) {
   h.elbowR.rotation.x = -0.18 - Math.max(0, -s) * 0.7;
 }
 
+/**
+ * Blend the current pose toward a run cycle: long strides, high knees, heels kicking back,
+ * elbows bent and pumping. `flail` (0..1) throws the arms overhead instead, for panicking.
+ * Call after animateWalk; `amount` 0 leaves the walk untouched, 1 is a full run.
+ */
+export function animateRun(h, t, amount, flail = 0) {
+  const k = amount;
+  const blend = (joint, target) => { joint.rotation.x += (target - joint.rotation.x) * k; };
+  const s = Math.sin(t);
+  const c = Math.cos(t);
+  // Each leg drives forward with the knee up, then trails behind with the heel kicked back.
+  blend(h.legL, s * 0.95 - 0.15);
+  blend(h.legR, -s * 0.95 - 0.15);
+  blend(h.kneeL, 0.35 + Math.max(0, -c) * 1.55);
+  blend(h.kneeR, 0.35 + Math.max(0, c) * 1.55);
+  // Arms: elbows locked near 90 degrees, pumping opposite the legs.
+  const pumpL = -s * 0.85 - 0.1;
+  const pumpR = s * 0.85 - 0.1;
+  const wave = Math.sin(t * 1.7);
+  blend(h.armL, pumpL + (-2.75 + wave * 0.25 - pumpL) * flail);
+  blend(h.armR, pumpR + (-2.75 - wave * 0.25 - pumpR) * flail);
+  blend(h.elbowL, -1.5 + 1.15 * flail);
+  blend(h.elbowR, -1.5 + 1.15 * flail);
+  h.head.rotation.x = (0.1 + Math.abs(s) * 0.06 - 0.3 * flail) * k;
+}
+
 // ---------------- Blue sedan ----------------
 function extrudeSide(points, width, material, bevel = 0.05) {
   // points: [z, y] side profile (front = +z). Extruded across the car's width.

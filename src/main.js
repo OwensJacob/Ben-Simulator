@@ -6,7 +6,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld, HOUSE } from './world.js';
-import { makeBen, animateWalk, makeBeerBottle, makeFood } from './models.js';
+import { makeBen, animateWalk, animateRun, makeBeerBottle, makeFood } from './models.js';
 import * as UI from './ui.js';
 import * as G from './game.js';
 import * as Audio from './audio.js';
@@ -698,18 +698,23 @@ function updateOnFoot(dt) {
   }
 
   const moving = dir.lengthSq() > 0;
+  const running = moving && (jogging || player.panic > 0);
+  player.run = THREE.MathUtils.lerp(player.run ?? 0, running ? 1 : 0, Math.min(1, dt * 8));
+  player.flail = THREE.MathUtils.lerp(player.flail ?? 0, player.panic > 0 ? 1 : 0, Math.min(1, dt * 8));
   if (moving) {
     dir.normalize();
     player.pos.addScaledVector(dir, speed * dt);
     player.heading = angleLerp(player.heading, Math.atan2(dir.x, dir.z), Math.min(1, dt * 12));
     const before = Math.floor(player.walkT / Math.PI);
-    player.walkT += dt * speed * 2.3;
+    player.walkT += dt * speed * (running ? 1.75 : 2.3); // longer strides at a run
     if (Math.floor(player.walkT / Math.PI) !== before) sfx.step();
   }
   player.moving = moving;
   resolve(player.pos, 0.4);
   player.pos.y = THREE.MathUtils.lerp(player.pos.y, world.groundAt(player.pos.x, player.pos.z), Math.min(1, dt * 18)); // step up onto curbs
   animateWalk(ben, player.walkT, moving ? 1 : 0);
+  if (player.run > 0.01) animateRun(ben, player.walkT, player.run, player.flail);
+  else ben.head.rotation.x = 0;
   if (player.carrying === 'mower') {
     // Lean into it while pushing, both hands on the grip, head down.
     player.lean = THREE.MathUtils.lerp(player.lean ?? 0, moving ? 0.17 : 0.05, Math.min(1, dt * 6));
@@ -735,7 +740,10 @@ function updateOnFoot(dt) {
   if (player.carrying) G.labor(dt, player.carrying);
 
   ben.group.position.copy(player.pos);
-  ben.group.rotation.set(player.carrying === 'mower' ? player.lean : 0, player.heading, 0);
+  // Running: lean forward, bounce on each footfall and roll the shoulders a little.
+  const stride = Math.sin(player.walkT);
+  ben.group.rotation.set(player.carrying === 'mower' ? player.lean : 0.2 * player.run, player.heading, stride * 0.05 * player.run);
+  ben.group.position.y += Math.abs(stride) * 0.09 * player.run;
   if (!moving) ben.group.position.y += Math.sin(performance.now() * 0.002) * 0.01; // breathing
 }
 

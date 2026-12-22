@@ -264,6 +264,16 @@ function pcMenu() {
         pick(['Ben went 14-2 and only rage-quit twice.', 'Ben got called a slur by a 12-year-old. Classic.', 'Ben carried his team. As usual. Nobody noticed.'])),
     },
     {
+      label: 'Play WoW', sub: '8 hr · Fun MAX · Stress −−− · everything else suffers',
+      act: () => activity(480, () => { S.fun = 100; addStat('stress', -35); addStat('energy', S.upgrades.chair ? -4 : -12); addStat('hygiene', -10); },
+        pick([
+          'Eight hours later: one raid cleared, zero loot for Ben. He regrets nothing.',
+          '"Just one more quest" turned into eight hours. Ben\'s guild thinks he is 22.',
+          'Ben wiped on the same boss for six hours, then got the mount. Best day of his year.',
+          'Ben emerged blinking. The sun has moved. His guildmates are the only people who understand him.',
+        ])),
+    },
+    {
       label: 'Browse tech forums', sub: '30 min · Fun + · Stress −',
       act: () => activity(30, () => { addStat('fun', 10 * kb); addStat('stress', -6); }, 'Ben corrected a stranger about RAM timings. Feels good.'),
     },
