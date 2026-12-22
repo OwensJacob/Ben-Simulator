@@ -537,30 +537,49 @@ export function makeCar(color = 0x1f55b8) {
   return { group: g, wheels };
 }
 
+/** Push mower. Front is +Z; the handle rises back to a grip at (0, 1.06, -1.14). */
 export function makeMower(color = 0xc0392b) {
   const g = new THREE.Group();
   const body = new THREE.MeshPhysicalMaterial({ color, roughness: 0.4, metalness: 0.2, clearcoat: 0.6 });
   const dark = mat(0x1c1c1c, { roughness: 0.7 });
-  const steel = mat(0x8a8a8a, { metalness: 0.9, roughness: 0.35 });
-  const deck = box(0.8, 0.22, 0.95, body, 0, 0.28, 0);
-  g.add(deck);
-  g.add(cyl(0.2, 0.24, 0.24, dark, 0, 0.5, 0));
-  g.add(cyl(0.12, 0.12, 0.06, steel, 0, 0.65, 0));
-  g.add(ball(0.07, mat(0xe8e8e8), 0.18, 0.55, 0.18));
-  for (const [x, z] of [[-0.44, 0.36], [0.44, 0.36], [-0.44, -0.36], [0.44, -0.36]]) {
-    const w = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.045, 14, 28), dark);
-    w.rotation.y = Math.PI / 2;
-    w.position.set(x, 0.13, z);
-    w.castShadow = true;
-    g.add(w, cyl(0.06, 0.06, 0.06, steel, x, 0.13, z, 16).rotateZ(Math.PI / 2));
+  const steel = mat(0x9a9a9a, { metalness: 0.9, roughness: 0.35 });
+  // Deck with a sloped front and a side discharge chute
+  g.add(box(0.62, 0.16, 0.86, body, 0, 0.24, 0));
+  g.add(box(0.66, 0.05, 0.9, dark, 0, 0.15, 0)); // skirt
+  const nose = box(0.6, 0.1, 0.2, body, 0, 0.27, 0.42);
+  nose.rotation.x = 0.5;
+  g.add(nose);
+  const chute = box(0.2, 0.1, 0.3, dark, 0.38, 0.22, 0.05);
+  chute.rotation.z = -0.35;
+  g.add(chute);
+  // Engine: block, cooling shroud, fuel cap, air filter, pull-cord handle
+  g.add(cyl(0.17, 0.19, 0.16, dark, 0, 0.4, 0.02));
+  g.add(cyl(0.2, 0.2, 0.07, body, 0, 0.51, 0.02));
+  g.add(cyl(0.05, 0.05, 0.03, steel, 0.08, 0.56, 0.08, 16));
+  g.add(box(0.12, 0.1, 0.14, mat(0x2b2b2b), -0.2, 0.4, 0.1));
+  g.add(box(0.09, 0.025, 0.03, dark, 0.14, 0.56, -0.1)); // pull handle
+  // Wheels: bigger at the back, each with a tire and a hubcap
+  for (const [x, z, r] of [[-0.36, 0.32, 0.1], [0.36, 0.32, 0.1], [-0.37, -0.34, 0.13], [0.37, -0.34, 0.13]]) {
+    const tire = cyl(r, r, 0.07, dark, x, r, z, 28);
+    tire.rotation.z = Math.PI / 2;
+    const hub = cyl(r * 0.5, r * 0.5, 0.075, mat(0xe2e2e2, { roughness: 0.4 }), x, r, z, 20);
+    hub.rotation.z = Math.PI / 2;
+    g.add(tire, hub);
   }
-  // handle (points backward toward the pusher, -Z)
-  for (const sx of [-0.3, 0.3]) {
-    const bar = capsule(0.022, 1.0, steel, sx, 0.74, -0.78);
-    bar.rotation.x = Math.PI / 2 - 0.7;
+  // Handle: two bars from the back of the deck up to the grip, plus a brace.
+  const from = new THREE.Vector3(0, 0.3, -0.42);
+  const to = new THREE.Vector3(0, 1.06, -1.14);
+  const len = from.distanceTo(to);
+  const tilt = Math.atan2(to.z - from.z, to.y - from.y); // lean back from vertical
+  for (const sx of [-0.27, 0.27]) {
+    const bar = capsule(0.018, len, steel, sx, (from.y + to.y) / 2, (from.z + to.z) / 2);
+    bar.rotation.x = tilt;
     g.add(bar);
   }
-  const grip = capsule(0.03, 0.66, dark, 0, 1.06, -1.14);
+  const brace = capsule(0.012, 0.56, steel, 0, 0.68, -0.78);
+  brace.rotation.z = Math.PI / 2;
+  g.add(brace);
+  const grip = capsule(0.026, 0.62, dark, to.x, to.y, to.z);
   grip.rotation.z = Math.PI / 2;
   g.add(grip);
   return g;

@@ -41,6 +41,7 @@ const world = buildWorld(scene);
 
 // ---------------- Ben & his car ----------------
 const ben = makeBen();
+ben.group.rotation.order = 'YXZ'; // heading first, then lean forward/back in Ben's own frame
 scene.add(ben.group);
 const player = {
   pos: new THREE.Vector3(-6.5, 0, -15),
@@ -57,8 +58,10 @@ function carry(kind) {
   player.carrying = kind;
   if (kind === 'mower') {
     ben.group.add(world.mower);
-    world.mower.position.set(0, 0, 1.55);
     world.mower.rotation.set(0, 0, 0);
+    player.lean = 0;
+    player.anim = { t: 0, update: updatePullStart, pulls: 0 };
+    placeMower(0, false);
     UI.toast('Ben: "Fine. FINE."');
   } else {
     world.trashBag.visible = true;
@@ -73,12 +76,126 @@ function dropCarried(returnHome) {
     world.mower.position.copy(world.mowerHome);
     world.mower.rotation.set(0, Math.PI, 0);
     if (!returnHome) world.mower.position.copy(player.pos);
+    ben.group.rotation.x = 0;
+    ben.head.rotation.x = 0;
+    player.lean = 0;
   } else if (player.carrying === 'trash') {
     scene.add(world.trashBag);
     world.trashBag.visible = false;
     world.trashBag.position.copy(world.spots.trashBag);
   }
   player.carrying = null;
+}
+
+// ---- Particles (grass clippings, exhaust, sweat) ----
+const parts = [];
+const partGeo = new THREE.BoxGeometry(1, 1, 1);
+function spawn(pos, vx, vy, vz, color, life, size, grav = 9) {
+  let p = parts.find((q) => q.life <= 0);
+  if (!p) {
+    if (parts.length >= 160) return;
+    p = { mesh: new THREE.Mesh(partGeo, new THREE.MeshLambertMaterial({ transparent: true })), vel: new THREE.Vector3(), life: 0 };
+    scene.add(p.mesh);
+    parts.push(p);
+  }
+  p.mesh.visible = true;
+  p.mesh.position.copy(pos);
+  p.mesh.scale.setScalar(size);
+  p.mesh.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+  p.mesh.material.color.set(color);
+  p.vel.set(vx, vy, vz);
+  p.life = p.max = life;
+  p.grav = grav;
+}
+function updateParticles(dt) {
+  for (const p of parts) {
+    if (p.life <= 0) continue;
+    p.life -= dt;
+    p.vel.y -= p.grav * dt;
+    p.mesh.position.addScaledVector(p.vel, dt);
+    p.mesh.material.opacity = Math.min(1, (p.life / p.max) * 2);
+    if (p.life <= 0 || p.mesh.position.y < 0) { p.life = 0; p.mesh.visible = false; }
+  }
+}
+
+// ---- Lawn mowing ----
+const MOWER_DIST = 1.8; // how far ahead of Ben the mower rolls
+const GRIP = { y: 1.06, z: -1.14 }; // mower handle grip, in mower space
+const SHOULDER_Y = 1.44;
+const _mp = new THREE.Vector3();
+const mowerAnchor = () => world.mower.getWorldPosition(_mp).setY(1.4);
+
+/** Keeps the mower flat on the ground in front of Ben even while his body leans by `lean`. */
+function placeMower(lean, running) {
+  const m = world.mower;
+  const shake = running ? 0.004 : 0;
+  m.position.set(Math.sin(performance.now() * 0.09) * shake, MOWER_DIST * Math.sin(lean) + Math.sin(performance.now() * 0.13) * shake, MOWER_DIST * Math.cos(lean));
+  m.rotation.set(-lean, 0, 0);
+}
+
+/** Two-bone reach: bends a shoulder and elbow so the hand lands on a point (relative to the shoulder). */
+function reach(arm, elbow, ty, tz) {
+  const a = 0.3;
+  const b = 0.31;
+  const d = Math.min(Math.hypot(ty, tz), a + b - 0.004);
+  const flex = Math.PI - Math.acos((a * a + b * b - d * d) / (2 * a * b));
+  const toward = Math.atan2(tz, -ty);
+  const inner = Math.acos((a * a + d * d - b * b) / (2 * a * d));
+  arm.rotation.x = -(toward - inner);
+  elbow.rotation.x = -flex;
+}
+
+/** Where the mower grip sits relative to Ben's shoulders, given his lean. */
+function gripTarget(lean) {
+  const gz = MOWER_DIST + GRIP.z;
+  return [
+    GRIP.y * Math.cos(lean) + gz * Math.sin(lean) - SHOULDER_Y,
+    -GRIP.y * Math.sin(lean) + gz * Math.cos(lean),
+  ];
+}
+
+function mowerEffects(dt, moving, cut) {
+  const m = world.mower.getWorldPosition(_mp);
+  const side = _v.set(Math.cos(player.heading), 0, -Math.sin(player.heading)); // discharge side
+  if (cut) {
+    for (let i = 0; i < 16; i++) {
+      spawn(m.clone().addScaledVector(side, 0.4).setY(0.2),
+        side.x * (1.5 + Math.random() * 2) + (Math.random() - 0.5), 1.5 + Math.random() * 2.5, side.z * (1.5 + Math.random() * 2) + (Math.random() - 0.5),
+        Math.random() < 0.5 ? 0x4f9a2f : 0x7fbf3f, 0.9, 0.035 + Math.random() * 0.03);
+    }
+  }
+  player.fxT = (player.fxT ?? 0) + dt;
+  if (player.fxT > 0.22) {
+    player.fxT = 0;
+    spawn(m.clone().setY(0.6), (Math.random() - 0.5) * 0.3, 0.7, (Math.random() - 0.5) * 0.3, 0x8a8a8a, 0.9, 0.07, -0.4); // exhaust
+    if (moving) spawn(m.clone().addScaledVector(side, 0.4).setY(0.15), side.x * 1.2, 1 + Math.random(), side.z * 1.2, 0x5fa83a, 0.6, 0.03);
+    if (moving && Math.random() < 0.3) { // sweat
+      const head = ben.head.getWorldPosition(new THREE.Vector3());
+      spawn(head, (Math.random() - 0.5) * 1.2, 1.2, (Math.random() - 0.5) * 1.2, 0x9fd8ff, 0.7, 0.025);
+    }
+  }
+}
+
+/** Ben yanks the starter cord twice before the engine catches. */
+function updatePullStart(dt) {
+  const a = player.anim;
+  a.t += dt;
+  const u = Math.min(1, a.t / 2.6);
+  const pulse = (c) => Math.max(0, 1 - Math.abs(u - c) / 0.11);
+  const pull = Math.max(pulse(0.3), pulse(0.66));
+  const bend = THREE.MathUtils.smoothstep(u, 0, 0.15) * (1 - THREE.MathUtils.smoothstep(u, 0.85, 1)) * 0.32;
+  animateWalk(ben, 0, 0);
+  const [ty, tz] = gripTarget(bend);
+  reach(ben.armL, ben.elbowL, ty, tz); // one hand steadies the handle
+  ben.armR.rotation.x = -1.05 + pull * 1.5; // the other rips the cord back
+  ben.elbowR.rotation.x = -0.35 - pull * 1.3;
+  ben.head.rotation.x = 0.25;
+  ben.group.position.copy(player.pos);
+  ben.group.rotation.set(bend, player.heading, 0);
+  placeMower(bend, a.pulls >= 2 || pull > 0.5);
+  if (a.pulls === 0 && u > 0.3) { a.pulls = 1; UI.say(mowerAnchor, '*sputter... cough*'); }
+  if (a.pulls === 1 && u > 0.66) { a.pulls = 2; UI.say(mowerAnchor, 'VRRRRRMMMM'); }
+  if (u >= 1) { player.anim = null; player.lean = bend; }
 }
 
 function enterCar() {
@@ -231,7 +348,7 @@ function updateWatch(dt) {
   ben.head.rotation.x = 0.12 * tense - 0.2 * cheer;
 
   ben.group.position.set(COUCH_SEAT.x, COUCH_SEAT.y + Math.abs(pump) * 0.07 * armsUp, COUCH_SEAT.z);
-  ben.group.rotation.set(-0.16 * tense, Math.PI, 0);
+  ben.group.rotation.set(0.16 * tense, Math.PI, 0);
 
   // Dad gets into it too.
   const dad = world.dad;
@@ -382,18 +499,27 @@ function updateOnFoot(dt) {
   resolve(player.pos, 0.4);
   animateWalk(ben, player.walkT, moving ? 1 : 0);
   if (player.carrying === 'mower') {
-    ben.armL.rotation.x = ben.armR.rotation.x = -0.75;
-    ben.elbowL.rotation.x = ben.elbowR.rotation.x = -0.55;
+    // Lean into it while pushing, both hands on the grip, head down.
+    player.lean = THREE.MathUtils.lerp(player.lean ?? 0, moving ? 0.17 : 0.05, Math.min(1, dt * 6));
+    const [ty, tz] = gripTarget(player.lean);
+    reach(ben.armL, ben.elbowL, ty, tz);
+    reach(ben.armR, ben.elbowR, ty, tz);
+    ben.head.rotation.x = 0.22 + Math.sin(player.walkT) * 0.04;
+    placeMower(player.lean, true);
     const f = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading));
-    const mp = player.pos.clone().addScaledVector(f, 1.55);
-    if (moving && world.cutGrassAt(mp.x, mp.z, 1.3) > 0) G.grassCut();
+    const mp = player.pos.clone().addScaledVector(f, MOWER_DIST);
+    const cut = moving && world.cutGrassAt(mp.x, mp.z, 1.3) > 0;
+    ben.group.position.copy(player.pos);
+    ben.group.rotation.set(player.lean, player.heading, 0);
+    mowerEffects(dt, moving, cut);
+    if (cut) G.grassCut();
   } else if (player.carrying === 'trash') {
     ben.armR.rotation.x = 0;
   }
   if (player.carrying) G.labor(dt, player.carrying);
 
   ben.group.position.copy(player.pos);
-  ben.group.rotation.y = player.heading;
+  ben.group.rotation.set(player.carrying === 'mower' ? player.lean : 0, player.heading, 0);
   if (!moving) ben.group.position.y = Math.sin(performance.now() * 0.002) * 0.01; // breathing
 }
 
@@ -562,6 +688,7 @@ function loop() {
   world.setTV(G.footballOn());
   updateLighting();
   updateCamera(dt);
+  updateParticles(dt);
   updatePrompt();
   UI.updateBubbles(camera);
   hudT -= dt;
