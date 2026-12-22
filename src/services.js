@@ -146,7 +146,8 @@ function routeTo(p) {
 
 /**
  * world: the built world (lamps, poseLamp, groundAt). lights: the town light pool.
- * hooks: spark(at, count, color), clang(at), knocked(lamp, byBen), remark(kind)
+ * hooks: spark(at, count, color), clang(at), knocked(lamp, byBen), remark(kind),
+ *        explode(at), burn(at, k), destroyed(kind)
  */
 export function makeServices(scene, world, lights, traffic, hooks) {
   const M = vehicleMats();
@@ -232,7 +233,10 @@ export function makeServices(scene, world, lights, traffic, hooks) {
     v.obstacle = { p: new THREE.Vector3(1e6, 0, 1e6), parked: false };
     v.tail = { p: new THREE.Vector3(1e6, 0, 1e6), parked: false }; // the car on the tow
     v.job = null;
+    v.cooldown = 0;
   }
+  const charred = mat(0x1d1b1a, { roughness: 0.95 });
+  const RESEND = 35; // seconds before a new crew is sent after one is blown up
 
   const startJob = (kind, target) => {
     const v = fleet[kind];
@@ -260,6 +264,7 @@ export function makeServices(scene, world, lights, traffic, hooks) {
     target.job = job;
     target.claimed = true;
     v.job = job;
+    v.health = 100;
     v.root.visible = true;
     placeVehicle(job, 0);
     return job;
@@ -507,6 +512,110 @@ export function makeServices(scene, world, lights, traffic, hooks) {
 
   for (const v of Object.values(fleet)) traffic.extra.push(v.obstacle, v.tail);
 
+  // ---------------- Blowing them up ----------------
+  /** Let go of whatever the job was for: the lamp waits for the next crew, a towed wreck drops. */
+  const release = (job) => {
+    const t = job.target;
+    t.job = null;
+    t.claimed = false;
+    for (const c of cones) c.visible = false;
+    if (job.kind === 'repair') {
+      if (t.state === 'raising') {
+        t.state = 'down';
+        t.tilt = 1.5;
+        t.spot.off = true;
+        lights.refresh(t.spot);
+        world.poseLamp(t, t.tilt, t.axis, false);
+      }
+    } else if (job.hooked) {
+      t.state = 'wreck';
+      t.pos.y = world.groundAt(t.pos.x, t.pos.z);
+      t.restX = 0;
+      t.restZ = 0;
+      t.flipped = false;
+      t.wreckT = 0;
+      t.burnT = 8;
+      job.hooked = false;
+    }
+    v_tailOff(job.v);
+  };
+  const v_tailOff = (v) => v.tail.p.set(1e6, 0, 1e6);
+
+  const damage = (v, amount) => {
+    const job = v.job;
+    if (!job || job.state === 'dead' || !(amount > 0)) return;
+    v.health -= amount;
+    if (v.health <= 0 && !(v.fuse > 0)) v.fuse = 0.12; // a beat later, so blasts can chain
+  };
+
+  const destroy = (v) => {
+    const job = v.job;
+    release(job);
+    job.state = 'dead';
+    job.t = 0;
+    job.speed = 0;
+    v.worker.group.visible = false; // he legged it
+    v.root.traverse((o) => {
+      if (!o.isMesh) return;
+      o.userData.mat ??= o.material;
+      o.material = charred;
+    });
+    v.obstacle.parked = true;
+    v.jump = { vy: 5.5, y: 0, rx: (Math.random() - 0.5) * 0.25, rz: (Math.random() - 0.5) * 0.35 };
+    hooks.explode?.(v.root.position.clone().setY(job.pos.y + 1.2));
+    hooks.destroyed?.(job.kind);
+  };
+
+  const updateDead = (v, dt, camPos) => {
+    const job = v.job;
+    job.t += dt;
+    const j = v.jump;
+    // Hops off the ground with the blast and lands a little skewed.
+    if (j.vy || j.y > 0) {
+      j.vy -= 20 * dt;
+      j.y += j.vy * dt;
+      if (j.y <= 0) { j.y = 0; j.vy = j.vy < -4 ? -j.vy * 0.25 : 0; }
+    }
+    v.root.position.set(job.pos.x, job.pos.y + j.y, job.pos.z);
+    v.root.rotation.x += (j.rx - v.root.rotation.x) * Math.min(1, dt * 5);
+    v.root.rotation.z += (j.rz - v.root.rotation.z) * Math.min(1, dt * 5);
+    for (const m of v.beacons) m.emissiveIntensity = 0;
+    // Burns for a while, the fire dying down.
+    const k = Math.max(0, 1 - job.t / 30);
+    if (k > 0) {
+      hooks.burn?.(_w.set(job.pos.x + (Math.random() - 0.5) * 1.6, job.pos.y + 1.6 + j.y, job.pos.z + (Math.random() - 0.5) * v.halfL * 1.4), k);
+      v.light.position.set(job.pos.x, job.pos.y + 2.5, job.pos.z);
+      v.light.color.set(0xff7a2a);
+      v.light.intensity = (8 + Math.random() * 10) * k;
+    } else v.light.intensity = 0;
+    // Hauled off once nobody is looking.
+    if (job.t > 40 && camPos.distanceTo(job.pos) > 50) {
+      v.root.traverse((o) => { if (o.isMesh && o.userData.mat) o.material = o.userData.mat; });
+      v.root.rotation.x = 0;
+      v.root.rotation.z = 0;
+      v.root.visible = false;
+      v.light.intensity = 0;
+      v.obstacle.p.set(1e6, 0, 1e6);
+      v.obstacle.parked = false;
+      v.job = null;
+      v.cooldown = RESEND;
+    }
+  };
+
+  /** The vehicle's box test: is the point inside it (grown by r)? */
+  const inside = (v, p, r = 0) => {
+    const job = v.job;
+    if (!job || !v.root.visible) return false;
+    const s = Math.sin(job.heading);
+    const c = Math.cos(job.heading);
+    const dx = p.x - job.pos.x;
+    const dz = p.z - job.pos.z;
+    const side = dx * c - dz * s;
+    const along = dx * s + dz * c;
+    const y = p.y - job.pos.y;
+    return Math.abs(side) < v.halfW + r && Math.abs(along) < v.halfL + r && y > -r && y < 2.6 + r;
+  };
+
   const S = {
     lamps,
     fleet,
@@ -524,8 +633,33 @@ export function makeServices(scene, world, lights, traffic, hooks) {
       }
       return hit;
     },
-    /** An explosion flattens lamps nearby. */
+    /** The service vehicle a point is inside (rockets), if any. */
+    hitTest(p, r = 0.2) {
+      for (const v of Object.values(fleet)) if (inside(v, p, r) && v.job.state !== 'dead') return v;
+      return null;
+    },
+    /** The nearest service vehicle along a ray, as { v, t, point }. */
+    raycast(origin, dir, max = 120) {
+      let best = null;
+      for (const v of Object.values(fleet)) {
+        if (!v.job || v.job.state === 'dead' || !v.root.visible) continue;
+        for (let t = 0.5; t < max; t += 0.35) {
+          if (best && t > best.t) break;
+          _w.copy(origin).addScaledVector(dir, t);
+          if (inside(v, _w)) { best = { v, t, point: _w.clone() }; break; }
+        }
+      }
+      return best;
+    },
+    /** Bullets and buckshot. */
+    shoot(v, amount) { damage(v, amount); },
+    /** An explosion flattens lamps nearby and wrecks service vehicles. */
     blast(at, R = 8, byBen = true) {
+      for (const v of Object.values(fleet)) {
+        if (!v.job || v.job.state === 'dead') continue;
+        const d = Math.max(0, Math.hypot(v.job.pos.x - at.x, v.job.pos.z - at.z) - v.halfW);
+        if (d < R) damage(v, 140 * (1 - d / R));
+      }
       for (const l of lamps) {
         const d = Math.hypot(l.pos.x - at.x, l.pos.z - at.z);
         if (d > R) continue;
@@ -563,18 +697,26 @@ export function makeServices(scene, world, lights, traffic, hooks) {
       }
       M.head.emissiveIntensity = 0.3 + dark * 3;
       M.tail.emissiveIntensity = 0.2 + dark * 1.6;
+      for (const v of Object.values(fleet)) {
+        v.cooldown = Math.max(0, v.cooldown - dt);
+        if (v.fuse > 0) {
+          v.fuse -= dt;
+          if (v.fuse <= 0 && v.job && v.job.state !== 'dead') destroy(v);
+        }
+      }
       // Send the crews out.
-      if (!fleet.repair.job) {
+      if (!fleet.repair.job && !fleet.repair.cooldown) {
         const lamp = lamps.filter((l) => l.state === 'down' && !l.claimed && time - l.brokenAt > REPAIR_DELAY).sort((a, b) => a.brokenAt - b.brokenAt)[0];
         if (lamp) startJob('repair', lamp);
       }
-      if (!fleet.tow.job) {
+      if (!fleet.tow.job && !fleet.tow.cooldown) {
         const wreck = traffic.cars.find((c) => c.state === 'wreck' && !c.claimed && c.wreckT > TOW_DELAY && c.burnT <= 0.5);
         if (wreck) startJob('tow', wreck);
       }
       for (const v of Object.values(fleet)) {
         const job = v.job;
         if (!job) continue;
+        if (job.state === 'dead') { updateDead(v, dt, camPos); continue; }
         // The wreck it came for got blown somewhere else before it was hooked: give up.
         if (job.kind === 'tow' && !job.hooked && job.target.state !== 'wreck') job.abort = true;
         if (job.abort && (job.state === 'drive' || job.state === 'park')) {

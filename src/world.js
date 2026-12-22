@@ -326,6 +326,13 @@ export function buildWorld(scene) {
     return y;
   };
   const collide = (minX, maxX, minZ, maxZ) => W.colliders.push({ minX, maxX, minZ, maxZ });
+  // Mailboxes and bins that can be knocked over (see props.js). `yaw` 0 faces +Z.
+  W.props = [];
+  const prop = (kind, x, z, yaw = 0, seed = Math.abs(Math.round(x * 13 + z * 7))) => {
+    const h = kind === 'bin' ? 0.32 : 0.1;
+    collide(x - h, x + h, z - h, z + h);
+    W.props.push({ kind, home: new THREE.Vector3(x, 0, z), yaw, seed, collider: W.colliders[W.colliders.length - 1] });
+  };
   const solid = (mesh, w, d) => {
     collide(mesh.position.x - w / 2, mesh.position.x + w / 2, mesh.position.z - d / 2, mesh.position.z + d / 2);
     return add(mesh);
@@ -731,9 +738,7 @@ export function buildWorld(scene) {
   W.spots.trashBag = W.trashBag.position.clone();
 
   // Yard
-  const bin = cyl(0.45, 0.4, 1.2, mat(0x2d5e3a), 10.8, 0.6, 3.4, 12);
-  solid(bin, 0.9, 0.9);
-  add(box(1, 0.1, 1, mat(0x244a2e), 10.8, 1.23, 3.4));
+  prop('bin', 10.8, 3.4, 0, 0);
   W.spots.bin = new THREE.Vector3(10.8, 0, 3.4);
 
   // The shovel waits stuck in the lawn behind the house. `shovelSpot` moves to wherever Ben leaves it.
@@ -752,7 +757,8 @@ export function buildWorld(scene) {
   W.mower.rotation.y = Math.PI;
   add(W.mower);
 
-  add(cyl(0.06, 0.06, 1.1, mat(0x555555), 12.4, 0.55, 3.8), box(0.4, 0.3, 0.6, mat(0x2a2a2a), 12.4, 1.2, 3.8)); // mailbox
+  prop('mailbox', 12.4, 3.8, 0, 0);
+  W.spots.mailbox = new THREE.Vector3(12.4, 0, 4.4);
 
   const tallGrass = pbr('grass', { color: 0xb0c890 });
   const bladeMats = [mat(0x2f5a22), mat(0x44702a), mat(0x587a2c)];
@@ -908,7 +914,7 @@ export function buildWorld(scene) {
       }
     }
   };
-  const mailbox = (x, z) => addS(cyl(0.05, 0.05, 1.1, mat(0x4a4a4a), x, 0.55, z), box(0.3, 0.26, 0.5, mat(0x2a2a2a, { metalness: 0.4, roughness: 0.5 }), x, 1.2, z));
+  const mailbox = (x, z, yaw = 0) => prop('mailbox', x, z, yaw);
   const PARK_COLORS = [0x8a1c1c, 0xd8d8d4, 0x2b2d31, 0x4b5f3a, 0x9aa3ab, 0x6e4a2a, 0x1f3f6e, 0xc9b98f];
   let parkedN = 0;
   /** A parked car (static, lights off). `heading` 0 faces +Z. */
@@ -960,6 +966,7 @@ export function buildWorld(scene) {
     addS(box(0.22, 0.26, 0.18, porchLampMat, x + 1.05, 2.25, front + 0.1));
     lightSpot(x + 1.05, 2.15, front + 0.6, { intensity: 14, range: 9, pool: 2.6 });
     mailbox(x + 1.4, 4.4);
+    prop('bin', x - 1.7, 4.1);
   }
 
   // ---- Businesses across the street ----
@@ -1077,7 +1084,13 @@ export function buildWorld(scene) {
     reserved.push([drX - 1.8, drX + 1.8, Math.min(z, walkEdge), Math.max(z, walkEdge)]);
     // Some front yards are fenced, with gaps for the path and the driveway.
     if (n % 3 !== 1) picketFence(x - 7, x + 7, walkEdge - face * 0.35, [[dx - 0.9, dx + 0.9], [drX - 1.8, drX + 1.8]]);
-    mailbox(dx + 1.1, walkEdge - face * 0.6);
+    mailbox(dx + 1.1, walkEdge - face * 0.6, face > 0 ? 0 : Math.PI);
+    if (n % 4 !== 3) {
+      const bx = drX + side * 2.2;
+      const bz = walkEdge - face * 0.8;
+      prop('bin', bx, bz, face > 0 ? 0 : Math.PI);
+      reserved.push([bx - 0.8, bx + 0.8, bz - 0.8, bz + 0.8]);
+    }
   };
   const rowsX = { a: [-152, -130, -108], b: [-60, -38, -16, 6, 28, 50], c: [88, 110, 132] };
   for (const x of [...rowsX.a, ...rowsX.c, -60, 56]) house(x, -8, 1); // facing Ben's street

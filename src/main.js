@@ -9,6 +9,8 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { makeWeather } from './weather.js';
 import { makeTraffic } from './traffic.js';
 import { makeServices } from './services.js';
+import { makeProps } from './props.js';
+import { makeEggs } from './eggs.js';
 import { makeTownLights } from './lights.js';
 import { updateWind } from './wind.js';
 import { buildWorld, HOUSE } from './world.js';
@@ -235,8 +237,55 @@ const services = makeServices(scene, world, townLights, traffic, {
       ? ['The tow truck. Nothing to see here.', 'That car was like that when I found it.', 'Take it away. Far away.']
       : ['Look at that. Public services. My tax dollars. Well, Dad\'s tax dollars.', 'Union guys. Take your time, fellas.', 'Fix it good. I might need to hit it again.'])}"`);
   },
+  explode: (at) => explode(at),
+  burn: (at, k) => {
+    if (Math.random() < 0.6 * k + 0.2) spawn(at, (Math.random() - 0.5) * 0.8, 1.5 + Math.random() * 2, (Math.random() - 0.5) * 0.8, Math.random() < 0.5 ? 0xff7a1a : 0xffc040, 0.5 + Math.random() * 0.4, 0.12 + Math.random() * 0.12, -1);
+    if (Math.random() < 0.5) spawn(at.clone().setY(at.y + 0.8), (Math.random() - 0.5) * 0.6, 1.2 + Math.random(), (Math.random() - 0.5) * 0.6, 0x3a3836, 1.6 + Math.random(), 0.25 + Math.random() * 0.2, -0.5);
+  },
+  destroyed: (kind) => {
+    scored(15);
+    UI.toast(`Ben: "${pick(kind === 'tow'
+      ? ['Who tows the tow truck?', 'Now THAT needs a tow.', 'The tow truck has been towed. By God.', 'I will not be taking questions.']
+      : ['The council is going to send a strongly worded letter.', 'Budget cuts.', 'Lamp: one. Council: zero.', 'He was on his break anyway.'])}"`);
+  },
 });
 for (const v of Object.values(services.fleet)) world.lake.hideInMirror.push(v.root, v.worker.group);
+
+// Mailboxes and wheelie bins that go flying.
+const PROP_LINES = {
+  mailbox: ['Mailbox down. That is a federal offence. Probably.', 'You have got mail. Everywhere.', 'Nobody sends letters anymore anyway.', 'Return to sender.', 'That is what you get for being so close to the road.'],
+  bin: ['Bin day came early.', 'Somebody call the council.', 'I did the recycling. You are welcome.', 'Trash goes in the bin. Bin goes in the road.', 'Mom is going to make me pick that up.'],
+};
+const props = makeProps(scene, world, camera, {
+  hit: (p, byBen, power, first) => {
+    if (p.pos.distanceTo(player.pos) < 60) {
+      if (p.kind === 'mailbox') sfx.clank();
+      sfx.thud();
+    }
+    if (!first || !byBen) return;
+    scored(1);
+    if (Math.random() < 0.25) UI.toast(`Ben: "${pick(PROP_LINES[p.kind])}"`);
+  },
+  land: (p, speed) => {
+    if (p.pos.distanceTo(player.pos) < 40 && speed > 3) (p.kind === 'mailbox' ? sfx.clank : sfx.thud)();
+  },
+  spill: (at, kind) => {
+    // Letters out of a mailbox, rubbish out of a bin.
+    const colors = kind === 'mailbox' ? [0xf4f1e8, 0xffffff, 0xe8dcc0] : [0x3b3b3b, 0x6b5a3e, 0xd8d0c0, 0x4f7a3a];
+    for (let i = 0; i < (kind === 'mailbox' ? 7 : 10); i++) {
+      spawn(at, (Math.random() - 0.5) * 4, 1.5 + Math.random() * 3, (Math.random() - 0.5) * 4, colors[i % colors.length], 0.9 + Math.random() * 0.8, 0.05 + Math.random() * 0.05, kind === 'mailbox' ? 4 : 11);
+    }
+  },
+});
+if (import.meta.env.DEV) window.__props = props;
+
+// Easter eggs: hidden gnomes, the Konami code, typed words.
+const eggs = makeEggs({
+  scene, world, player, ben, S, UI, addStat: (k, v) => G.addStat(k, v), sfx,
+  onFoot: () => !player.inCar && !drowning,
+  spawn: (at, n) => { for (let i = 0; i < n; i++) spawn(at, (Math.random() - 0.5) * 2, 1 + Math.random() * 2, (Math.random() - 0.5) * 2, [0xffe066, 0xff8fc0, 0x8fd8ff][i % 3], 1 + Math.random() * 0.5, 0.06, -0.3, true); },
+});
+if (import.meta.env.DEV) window.__eggs = eggs;
 if (import.meta.env.DEV) window.__services = services;
 
 // Jumping (Space, on foot). Ben is not built for it.
@@ -555,7 +604,9 @@ function panic() {
   S.anxiety = 55;
   G.addStat('stress', 8);
   sfx.panic();
-  UI.toast('AAAH. Ben panics and power-walks away.', 'bad');
+  UI.toast(line('panicToast'), 'bad');
+  UI.toast(`Ben: "${line('panic')}"`);
+  player.calmLine = true; // say something once he has got away
 }
 
 // ---- Eating and drinking animation (beer, Taco Bell) ----
@@ -897,6 +948,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (!e.repeat && !UI.isBusy()) jump();
   }
+  if (started && !e.repeat) eggs.key(e);
   if (e.code === 'KeyQ' && !e.repeat) cycleWeapon();
   if (e.code === 'KeyF') fire();
   if (e.code === 'KeyM') {
@@ -1159,6 +1211,7 @@ function updateOnFoot(dt) {
   }
   if (armed()) player.heading = angleLerp(player.heading, camYaw + Math.PI, Math.min(1, dt * 18));
   player.moving = moving;
+  if (moving) props.hit(player.pos, 0.4, _v.copy(dir).multiplyScalar(speed), true, 5);
   resolve(player.pos, 0.4);
   aroundCar(player.pos, 0.4);
   traffic.pushOut(player.pos, 0.4);
@@ -1282,6 +1335,9 @@ function updateCar(dt) {
       sfx.bump();
       shake = Math.max(shake, 0.25);
     }
+  }
+  for (const off of [1.6, -1.6]) {
+    if (props.hit(car.pos.clone().addScaledVector(fwd, off), 1.1, vel, true, 1.5)) car.speed *= 0.96;
   }
   for (const off of [1.3, -1.3]) {
     const c = car.pos.clone().addScaledVector(fwd, off);
@@ -1593,6 +1649,8 @@ const aimDir = new THREE.Vector3();
 /** Where Ben is pointing, nudged onto the nearest pedestrian inside a forgiving cone. Returns that pedestrian, if any. */
 const aimPoint = new THREE.Vector3();
 let aimCar = null; // { car, point, t } when the crosshair is on a car
+let aimProp = null; // { prop, point, t } when it is on a mailbox or bin
+let aimSvc = null; // { v, point, t } when it is on the tow truck or the council van
 /**
  * Aim along the crosshair. Sets `aimDir` (flat) and `aimPoint` (what the crosshair is on),
  * and returns the pedestrian nearest the line of sight within a forgiving cone, if any.
@@ -1607,6 +1665,12 @@ function aim(range, cone) {
   const carHit = traffic.raycast(camera.position, look, Math.min(groundT, 120));
   aimCar = carHit && carHit.point.distanceTo(player.pos) < range ? carHit : null;
   if (aimCar) aimPoint.copy(aimCar.point);
+  const propHit = props.raycast(camera.position, look, Math.min(groundT, 120));
+  aimProp = propHit && propHit.point.distanceTo(player.pos) < range && (!aimCar || propHit.t < aimCar.t) ? propHit : null;
+  if (aimProp) { aimCar = null; aimPoint.copy(aimProp.point); }
+  const svcHit = services.raycast(camera.position, look, Math.min(groundT, 120));
+  aimSvc = svcHit && svcHit.point.distanceTo(player.pos) < range && !((aimCar || aimProp) && (aimCar || aimProp).t < svcHit.t) ? svcHit : null;
+  if (aimSvc) { aimCar = null; aimProp = null; aimPoint.copy(aimSvc.point); }
   let best = null;
   let bestAngle = cone;
   for (const n of world.npcs) {
@@ -1619,8 +1683,9 @@ function aim(range, cone) {
     const angle = Math.acos(Math.min(1, along / to.length()));
     if (angle < bestAngle) { best = n; bestAngle = angle; }
   }
-  if (best && aimCar && aimCar.t < _off.copy(best.down ? best.down.com : best.h.group.position).sub(eye).length() - 1) best = null; // the car is in the way
-  if (best) aimCar = null;
+  const blocker = aimCar || aimProp || aimSvc;
+  if (best && blocker && blocker.t < _off.copy(best.down ? best.down.com : best.h.group.position).sub(eye).length() - 1) best = null; // the car is in the way
+  if (best) { aimCar = null; aimProp = null; aimSvc = null; }
   if (best) aimPoint.copy(best.down ? best.down.com : best.h.group.position).setY((best.down ? best.down.com.y : best.h.group.position.y + 1));
   aimDir.copy(aimPoint).sub(player.pos).setY(0);
   if (aimDir.lengthSq() < 0.25) aimDir.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
@@ -1643,7 +1708,7 @@ function fire() {
     const from = muzzle();
     sfx.shot();
     for (let i = 0; i < 5; i++) spawn(from, aimDir.x * 4 + (Math.random() - 0.5) * 2, Math.random() * 2, aimDir.z * 4 + (Math.random() - 0.5) * 2, 0xffd060, 0.12, 0.05, 0);
-    const reach = target ? target.h.group.position.distanceTo(player.pos) : aimCar ? aimCar.point.distanceTo(from) : 30;
+    const reach = target ? target.h.group.position.distanceTo(player.pos) : aimCar ? aimCar.point.distanceTo(from) : aimProp ? aimProp.point.distanceTo(from) : aimSvc ? aimSvc.point.distanceTo(from) : 30;
     for (let dd = 1.5; dd < reach; dd += 2.2) spawn(from.clone().addScaledVector(aimDir, dd), 0, 0, 0, 0xfff0b0, 0.1, 0.035, 0); // tracer
     if (target) {
       launch(target, new THREE.Vector3(aimDir.x * 6, 4.2, aimDir.z * 6), new THREE.Vector3(aimDir.z, 0, -aimDir.x).multiplyScalar(5), true);
@@ -1651,6 +1716,12 @@ function fire() {
       scored(8);
     } else if (aimCar) {
       traffic.shoot(aimCar.car, aimCar.point, 14);
+    } else if (aimProp) {
+      props.knock(aimProp.prop, aimDir, 6, true);
+    } else if (aimSvc) {
+      services.shoot(aimSvc.v, 12);
+      for (let i = 0; i < 4; i++) spawn(aimSvc.point, (Math.random() - 0.5) * 3, Math.random() * 2, (Math.random() - 0.5) * 3, 0xffe9a0, 0.2, 0.03, 9);
+      sfx.clank();
     }
   } else if (kind === 'shotgun') {
     aim(16, 0.2);
@@ -1670,6 +1741,19 @@ function fire() {
       const power = 13 * (1 - d / 22);
       launch(n, new THREE.Vector3(to.x * power, 5 + power * 0.25, to.z * power), new THREE.Vector3(to.z, 0, -to.x).multiplyScalar(7), true);
       scored(8);
+    }
+    for (const p of props.props) {
+      const to = _v.copy(p.pos).sub(player.pos).setY(0);
+      const d = to.length();
+      if (d > 14 || d < 0.3 || to.divideScalar(d).dot(aimDir) < Math.cos(0.4)) continue;
+      props.knock(p, to, 18 * (1 - d / 18) + 4, true);
+    }
+    for (const v of Object.values(services.fleet)) {
+      if (!v.job || !v.root.visible) continue;
+      const to = _v.copy(v.job.pos).sub(player.pos).setY(0);
+      const d = to.length();
+      if (d > 18 || d < 0.3 || to.divideScalar(d).dot(aimDir) < Math.cos(0.38)) continue;
+      services.shoot(v, 36 * (1 - d / 22));
     }
     // Buckshot into cars: a big dent up close, a scratch at range.
     for (const c of traffic.cars) {
@@ -1713,6 +1797,7 @@ function explode(at) {
   const R = 11;
   traffic.blast(at, R);
   services.blast(at, 8);
+  props.blast(at, 9);
   for (const n of world.npcs) {
     const from = n.down ? n.down.com : n.h.group.position;
     const to = _v.copy(from).sub(at).setY(0);
@@ -1749,7 +1834,7 @@ function updateWeapons(dt) {
     const test = _v.copy(p);
     const hitWall = r.travelled > 1.5 && resolve(test, 0.25);
     const hitGround = p.y < world.groundAt(p.x, p.z) + 0.1;
-    const hitCar = r.travelled > 1.5 && traffic.hitTest(p, 0.2);
+    const hitCar = r.travelled > 1.5 && (traffic.hitTest(p, 0.2) || props.hitTest(p, 0.15) || services.hitTest(p, 0.2));
     const hitPerson = world.npcs.some((n) => (n.down ? n.down.com : _mp.copy(n.h.group.position).setY(n.h.group.position.y + 1)).distanceTo(p) < 1.3);
     if (hitWall || hitGround || hitPerson || hitCar || r.travelled > 110) {
       scene.remove(r.mesh);
@@ -1815,6 +1900,7 @@ function chatter(dt) {
   UI.toast(`Ben: "${line(pick(pools))}"`);
 }
 
+let womanCarCd = 0;
 function updateNPCs(dt) {
   const me = player.inCar ? car.pos : player.pos;
   let nearest = Infinity;
@@ -1880,10 +1966,20 @@ function updateNPCs(dt) {
       setTimeout(() => { n.h.armR.rotation.x = 0; }, 900);
       G.addStat('anxiety', 25);
       sfx.gasp();
-      const hello = pick(['Hi there!', 'Nice day, huh?', 'Oh, excuse me!', 'Hey!', 'Love your car!']);
+      const hello = line('womanHello');
       if (!UI.say(n.anchor, hello)) UI.toast(`Woman: "${hello}"`, 'bad');
       UI.toast(`Ben: "${line('womanNear')}"`);
     }
+  }
+  // Driving past a woman is safer, but not safe.
+  if (player.inCar && nearest < 9 && Math.abs(car.speed) < 12 && womanCarCd <= 0) {
+    womanCarCd = 40;
+    UI.toast(`Ben: "${line('womanCar')}"`);
+  }
+  womanCarCd -= dt;
+  if (player.calmLine && player.panic <= 0 && S.anxiety < 40) {
+    player.calmLine = false;
+    UI.toast(`Ben: "${line('panicOver')}"`);
   }
   const range = player.inCar ? 4 : 8;
   if (nearest < range) G.addStat('anxiety', (1 - nearest / range) * 40 * dt);
@@ -2196,6 +2292,8 @@ function loop() {
     updateNPCs(dt);
     updateTraffic(dt);
     services.update(dt, { foot: player.inCar || drowning ? null : player.pos, sedan: car }, camera.position, trafficDark);
+    props.update(dt, player.inCar ? car.pos : player.pos, traffic.cars);
+    eggs.update(dt);
     updateWeapons(dt);
     chatter(dt);
   }

@@ -700,6 +700,7 @@ function tacoMenu(driveThru) {
   if (!driveThru) {
     addStat('anxiety', 35);
     UI.toast('The cashier is a woman. "Hi! What can I get you?"', 'bad');
+    UI.toast(`Ben: "${line('cashier')}"`);
     if (S.anxiety >= 100) return api.panic();
   } else {
     addStat('anxiety', 6);
@@ -771,7 +772,10 @@ const item = (label, price, sub, mins, apply, text) => ({
 /** A woman behind the counter is a problem on foot; from the car it is only a window. */
 function counter(inCar, who) {
   addStat('anxiety', inCar ? 6 : 30);
-  if (!inCar) UI.toast(`${who} "Hi there! What can I get you?"`, 'bad');
+  if (!inCar) {
+    UI.toast(`${who} "Hi there! What can I get you?"`, 'bad');
+    UI.toast(`Ben: "${line('cashier')}"`);
+  }
   if (S.anxiety >= 100) { api.panic(); return false; }
   return true;
 }
@@ -896,6 +900,33 @@ function officeMenu() {
 }
 
 // ---------------- Interaction list ----------------
+// What turns up in Ben's mailbox, once a day.
+const LETTERS = [
+  { text: 'A birthday card from Grandma, a week early. There is $20 inside. Ben feels something. It might be love. It might be the $20.', money: 20, fun: 10 },
+  { text: 'AARP: "Turning 50 soon? Join today!" Ben is 39. He takes this personally.', stress: 8 },
+  { text: 'A Taco Bell coupon: free Baja Blast with any purchase. Ben tapes it to his monitor like a diploma.', fun: 8 },
+  { text: 'Jury duty summons. Ben puts it back in the mailbox and closes the lid. Problem solved.', stress: 5 },
+  { text: 'A letter from his guild leader, printed out and posted, because Ben has not logged in for two days. "Are you alive?"', fun: 12 },
+  { text: 'A catalogue of gaming chairs. Ben reads it cover to cover, twice, standing at the mailbox.', fun: 6 },
+  { text: 'A dating app flyer. "Meet singles in your area!" Ben\'s Woman Anxiety rises just from the picture.', anxiety: 20 },
+  { text: 'A postcard with a picture of a gnome on it. "We are watching. — G." Ben looks around. There are gnomes in this town.', fun: 5 },
+  { text: 'A rebate check for $3.47 from a keyboard he bought in 2019. Ben has been waiting for this. He was right to wait.', money: 3.47, fun: 6 },
+  { text: 'A credit card offer addressed to "Benjamin or Current Resident." Ben is both.', fun: 2 },
+  { text: 'A bill addressed to Dad. Ben puts it back very carefully, like it might go off.' },
+  { text: 'Nothing. Just a spider. The spider and Ben look at each other. They have an understanding.', stress: 3 },
+  { text: 'His high school reunion invite. "20 years! Can\'t wait to hear what everyone is up to!" Ben can wait.', stress: 12 },
+  { text: 'A free sample of hair-growth shampoo. Ben checks the mirror. He keeps it.', hygiene: 10 },
+];
+function checkMail() {
+  S.mailDay = S.dayCount;
+  const pool = LETTERS.filter((l, i) => !(S.mailSeen ??= []).includes(i));
+  const letter = pool.length ? pool[Math.floor(Math.random() * pool.length)] : LETTERS[Math.floor(Math.random() * LETTERS.length)];
+  S.mailSeen.push(LETTERS.indexOf(letter));
+  if (letter.money) { S.money += letter.money; S.earned += letter.money; }
+  for (const k of ['fun', 'stress', 'anxiety', 'hygiene']) if (letter[k]) addStat(k, letter[k]);
+  UI.toast(`📬 ${letter.text}`);
+}
+
 export function buildInteractables() {
   const W = api.world;
   const P = api.player;
@@ -945,6 +976,11 @@ export function buildInteractables() {
           UI.toast('Ben put his clothes away without being asked. Mom will be suspicious.');
         }
       },
+    },
+    {
+      pos: W.spots.mailbox, r: 1.4, when: 'foot',
+      label: () => (P.carrying || S.mailDay === S.dayCount ? null : 'Check the mail'),
+      act: checkMail,
     },
     {
       pos: W.spots.bin, r: 2, when: 'foot',
