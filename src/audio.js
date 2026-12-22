@@ -323,6 +323,45 @@ function tvTick() {
 
 const ramp = (param, value, time = 0.15) => param.setTargetAtTime(value, now(), time);
 
+/** Rain: looped noise through a soft filter (the hiss) plus a low band (the roar on roofs). */
+function makeRain() {
+  const out = gainNode(0, sfxBus);
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const hiss = ctx.createBiquadFilter();
+  hiss.type = 'highpass';
+  hiss.frequency.value = 1400;
+  const soft = ctx.createBiquadFilter();
+  soft.type = 'lowpass';
+  soft.frequency.value = 7000;
+  const roar = ctx.createBiquadFilter();
+  roar.type = 'lowpass';
+  roar.frequency.value = 500;
+  const roarGain = gainNode(0.6, out);
+  src.connect(hiss).connect(soft).connect(out);
+  src.connect(roar).connect(roarGain);
+  src.start();
+  return { out, soft };
+}
+
+/** Thunder: a crack (when close) and a long, low, rolling rumble. `far` is 0 (overhead) .. 1. */
+export function thunder(far = 0.5) {
+  if (!ctx || held) return;
+  const near = 1 - far;
+  if (near > 0.5) noise(0.25, { vol: 0.25 * near, filter: 'highpass', freq: 900 });
+  for (let i = 0; i < 5; i++) {
+    noise(1.6 + Math.random() * 1.4, { vol: (0.35 - i * 0.05) * (0.5 + near * 0.5), filter: 'lowpass', freq: 90 + Math.random() * 120 + near * 120, delay: i * (0.25 + far * 0.3) + Math.random() * 0.2, attack: 0.08 + far * 0.3, slideTo: 50 });
+  }
+}
+
+/** How hard it is raining (0..1), and whether Ben hears it from indoors. */
+export function setRain(amount, inside) {
+  if (!ctx) return;
+  ramp(loops.rain.out.gain, held ? 0 : amount * (inside ? 0.05 : 0.11), 0.6);
+  ramp(loops.rain.soft.frequency, inside ? 1800 : 7000, 0.4);
+}
+
 // ---------------- Public API ----------------
 export function init() {
   if (ctx) return;
@@ -338,6 +377,7 @@ export function init() {
   loops.mower = makeEngine(58, 520);
   loops.car = makeEngine(46, 320);
   loops.crowd = makeCrowd();
+  loops.rain = makeRain();
   setInterval(musicTick, 100);
   setInterval(ambientTick, 450);
   setInterval(tvTick, 300);

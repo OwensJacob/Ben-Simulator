@@ -4,6 +4,7 @@ import { pbr, worldUV } from './textures.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import benFaceUrl from './assets/ben-face.jpg';
+import { addSway } from './wind.js';
 
 export function mat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...opts });
@@ -709,13 +710,58 @@ function extrudeSide(points, width, material, bevel = 0.05) {
   return shadowed(new THREE.Mesh(geo, material));
 }
 
-export function makeCar(color = 0x1f55b8) {
+function plateTexture(text) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = '#f4f2ea';
+  x.fillRect(0, 0, 256, 128);
+  x.strokeStyle = '#1d3d8f';
+  x.lineWidth = 8;
+  x.strokeRect(6, 6, 244, 116);
+  x.fillStyle = '#1d3d8f';
+  x.font = 'bold 22px Arial';
+  x.textAlign = 'center';
+  x.fillText('LAKESIDE', 128, 34);
+  x.fillStyle = '#1a1a1a';
+  x.font = '900 56px "Arial Black", Arial';
+  x.fillText(text, 128, 98);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const carMatCache = {};
+/**
+ * A sedan. Front is +Z. `parked` cars share their materials (so they batch) and have their
+ * lights off; Ben's car returns its light materials so they can be switched on at night.
+ */
+export function makeCar(color = 0x1f55b8, { parked = false, plate = 'BEN 39' } = {}) {
   const g = new THREE.Group();
-  const paint = new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.08 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0x0d141c, roughness: 0.05, metalness: 0.9, clearcoat: 1 });
-  const rubber = mat(0x141414, { roughness: 0.9 });
-  const trim = mat(0x1c1c1e, { roughness: 0.6 });
-  const chrome = mat(0xd8d8d8, { metalness: 1, roughness: 0.18 });
+  const shared = (key, make) => (parked ? (carMatCache[key] ??= make()) : make());
+  const paint = shared(`paint${color}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: 0.3, metalness: 0.6, clearcoat: 1, clearcoatRoughness: 0.05 }));
+  // Tinted glass you can see the seats through, with a strong sky reflection on top.
+  const glass = shared('glass', () => new THREE.MeshPhysicalMaterial({ color: 0x1a2630, roughness: 0.03, metalness: 0.1, clearcoat: 1, transparent: true, opacity: 0.62, envMapIntensity: 1.6 }));
+  const rubber = shared('rubber', () => mat(0x141414, { roughness: 0.9 }));
+  const trim = shared('trim', () => mat(0x1c1c1e, { roughness: 0.6 }));
+  const chrome = shared('chrome', () => mat(0xd8d8d8, { metalness: 1, roughness: 0.16 }));
+  const seat = shared('seat', () => pbr('fabric', { color: 0x3a3632, repeat: [4, 4] }));
+  const dash = shared('dash', () => mat(0x202022, { roughness: 0.75 }));
+
+  // Interior: seats, dashboard and wheel, seen through the glass.
+  for (const sx of [-0.4, 0.4]) {
+    g.add(box(0.5, 0.14, 0.5, seat, sx, 0.62, 0.05));
+    const back = box(0.5, 0.58, 0.12, seat, sx, 0.94, -0.24);
+    back.rotation.x = -0.18;
+    g.add(back, box(0.26, 0.14, 0.08, seat, sx, 1.27, -0.3));
+  }
+  g.add(box(1.4, 0.14, 0.5, seat, 0, 0.62, -1.0), box(1.4, 0.5, 0.12, seat, 0, 0.92, -1.28));
+  g.add(box(1.5, 0.22, 0.42, dash, 0, 0.9, 0.78));
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.022, 8, 28), dash);
+  wheel.position.set(-0.4, 1.0, 0.5);
+  wheel.rotation.x = -0.45;
+  g.add(wheel);
 
   // Lower body
   g.add(extrudeSide([
@@ -748,13 +794,20 @@ export function makeCar(color = 0x1f55b8) {
   g.add(box(1.84, 0.16, 0.12, trim, 0, 0.44, 2.22), box(1.84, 0.16, 0.12, trim, 0, 0.44, -2.22));
   g.add(box(0.9, 0.14, 0.04, trim, 0, 0.66, 2.27));
   g.add(box(0.94, 0.02, 0.05, chrome, 0, 0.74, 2.27));
-  g.add(box(0.42, 0.14, 0.02, mat(0xf4f4f4), 0, 0.5, -2.29));
-  const head = mat(0xfffbe8, { emissive: 0xfff2b0, emissiveIntensity: 0.9, roughness: 0.2 });
-  const tail = mat(0xc01010, { emissive: 0x900000, emissiveIntensity: 0.8, roughness: 0.3 });
+  const head = shared('head', () => mat(0xfffbe8, { emissive: 0xfff2b0, emissiveIntensity: parked ? 0 : 0.6, roughness: 0.1, metalness: 0.3 }));
+  const tail = shared('tail', () => mat(0xa00c0c, { emissive: 0xff1010, emissiveIntensity: parked ? 0 : 0.3, roughness: 0.25 }));
   for (const sx of [-0.66, 0.66]) {
     g.add(ball(0.13, head, sx, 0.7, 2.2, 1.5, 0.7, 0.5));
     g.add(ball(0.13, tail, sx, 0.74, -2.21, 1.6, 0.6, 0.45));
   }
+  // Number plates
+  const plateMat = parked ? shared('plate', () => new THREE.MeshStandardMaterial({ map: plateTexture('LKS 0' + Math.floor(10 + Math.random() * 89)), roughness: 0.5 })) : new THREE.MeshStandardMaterial({ map: plateTexture(plate), roughness: 0.5 });
+  const plateF = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.15), plateMat);
+  plateF.position.set(0, 0.5, 2.295);
+  const plateB = plateF.clone();
+  plateB.position.set(0, 0.5, -2.305);
+  plateB.rotation.y = Math.PI;
+  g.add(plateF, plateB);
 
   const wheels = [];
   for (const [x, z] of [[-0.88, 1.42], [0.88, 1.42], [-0.88, -1.42], [0.88, -1.42]]) {
@@ -780,7 +833,7 @@ export function makeCar(color = 0x1f55b8) {
     arch.rotation.z = Math.PI / 2;
     g.add(arch);
   }
-  return { group: g, wheels };
+  return { group: g, wheels, headMat: head, tailMat: tail };
 }
 
 /** Push mower. Front is +Z; the handle rises back to a grip at (0, 1.06, -1.14). */
@@ -842,9 +895,22 @@ export function makeTrashBag() {
   return g;
 }
 
+// Trees share their materials (so the town's trees batch into a few draw calls) and their
+// leaves sway in the wind.
+let treeMats = null;
+function getTreeMats() {
+  if (treeMats) return treeMats;
+  const greens = [0x2a5c2c, 0x336a30, 0x234f26, 0x3d7436, 0x4a6e2a, 0x2f5530];
+  treeMats = {
+    bark: pbr('bark', { color: 0x6e5034, repeat: [3, 2] }),
+    leaves: greens.map((c) => addSway(pbr('leaves', { color: new THREE.Color(c).multiplyScalar(1.5), repeat: [6, 4] }), { amp: 0.022, base: 1.8, flutter: 0.8 })),
+  };
+  return treeMats;
+}
+
 export function makeTree(scale = 1) {
   const g = new THREE.Group();
-  const bark = pbr('bark', { color: 0x7a5636, repeat: [3, 2] });
+  const { bark, leaves } = getTreeMats();
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.3 * scale, 2.4 * scale, 20, 6), bark);
   trunk.position.y = 1.2 * scale;
   trunk.castShadow = true;
@@ -854,10 +920,10 @@ export function makeTree(scale = 1) {
     br.rotation.set(Math.sin(a) * tilt, 0, -Math.cos(a) * tilt);
     g.add(br);
   }
-  const greens = [0x2a5c2c, 0x336a30, 0x234f26, 0x3d7436];
-  const clumps = [[0, 3.0, 0, 1.25], [0.75, 2.75, 0.3, 0.85], [-0.7, 2.8, -0.25, 0.9], [0.15, 2.7, -0.8, 0.8], [-0.2, 2.75, 0.8, 0.8], [0.25, 3.75, 0.1, 0.85]];
+  const clumps = [[0, 3.0, 0, 1.25], [0.75, 2.75, 0.3, 0.85], [-0.7, 2.8, -0.25, 0.9], [0.15, 2.7, -0.8, 0.8], [-0.2, 2.75, 0.8, 0.8], [0.25, 3.75, 0.1, 0.85], [-0.45, 3.4, 0.45, 0.7], [0.6, 3.35, -0.4, 0.7]];
+  const pick = Math.floor(scale * 37) % leaves.length; // each tree leans toward its own shade of green
   clumps.forEach(([x, y, z, r], i) => {
-    const c = blob(r * scale, pbr('leaves', { color: new THREE.Color(greens[i % greens.length]).multiplyScalar(1.5), repeat: [6, 4] }), 0.14, i * 1.9 + scale * 10);
+    const c = blob(r * scale, leaves[(pick + (i % 3)) % leaves.length], 0.16, i * 1.9 + scale * 10);
     c.position.set(x * scale, y * scale, z * scale);
     g.add(c);
   });

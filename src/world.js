@@ -1,10 +1,74 @@
 // Builds the town: Ben's parents' house, the street, Taco Bell, Mega Mart, the office, NPCs.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   mat, box, cyl, makeGamingPC, makeHumanoid, makeCar, makeMower, makeShovel, makeTrashBag, makeTree,
 } from './models.js';
 import { pbr, worldUV } from './textures.js';
+import { bakeStatic } from './batch.js';
+import { makeLake } from './water.js';
+import { addSway } from './wind.js';
+
+// Shared GLSL: smooth value noise over world position, for breaking up large tiled surfaces.
+const NOISE_GLSL = /* glsl */ `
+  float wn_hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  float wn_noise(vec2 p) {
+    vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(wn_hash(i), wn_hash(i + vec2(1, 0)), u.x), mix(wn_hash(i + vec2(0, 1)), wn_hash(i + vec2(1, 1)), u.x), u.y);
+  }
+`;
+
+/** Hand a world-space position to the fragment shader of a built-in material. */
+function withWorldPos(shader) {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+    .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\n${NOISE_GLSL}`);
+}
+
+/**
+ * Lawns: large, soft patches of lusher and drier grass across the whole map, so the repeating
+ * texture does not show from a distance.
+ */
+function patchyGrass(m) {
+  m.onBeforeCompile = (shader) => {
+    withWorldPos(shader);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      {
+        float big = wn_noise(vWPos.xz * 0.018) * 0.65 + wn_noise(vWPos.xz * 0.07) * 0.35;
+        float tiny = wn_noise(vWPos.xz * 0.9);
+        vec3 lush = vec3(0.78, 1.02, 0.7);
+        vec3 dry = vec3(1.16, 1.05, 0.72);
+        diffuseColor.rgb *= mix(lush, dry, smoothstep(0.35, 0.8, big)) * (0.9 + 0.2 * tiny);
+      }`);
+  };
+  m.customProgramCacheKey = () => 'patchyGrass';
+  return m;
+}
+
+/**
+ * Pavement that darkens and turns glossy in the rain, with puddles collecting in the low spots.
+ * `wet` is shared by every such material and driven by the weather.
+ */
+const wetness = { value: 0 };
+function wettable(m, puddles = 1) {
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uWet = wetness;
+    withWorldPos(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uWet;\nfloat wetPuddle;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        wetPuddle = smoothstep(0.62, 0.72, wn_noise(vWPos.xz * 0.21) * 0.7 + wn_noise(vWPos.xz * 0.9) * 0.3) * ${puddles.toFixed(2)} * smoothstep(0.3, 1.0, uWet);
+        diffuseColor.rgb *= 1.0 - uWet * 0.45 - wetPuddle * 0.25;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.35, uWet);
+        roughnessFactor = mix(roughnessFactor, 0.04, wetPuddle);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), wetPuddle));`);
+  };
+  m.customProgramCacheKey = () => `wet${puddles}`;
+  return m;
+}
 
 export const HOUSE = { minX: -10, maxX: 10, minZ: -20, maxZ: -6 };
 
@@ -124,6 +188,105 @@ function pyramidRoof(halfW, height, halfD, color, wallTop) {
   return m;
 }
 
+// ---- Windows: glass with curtains by day, a warm room behind them at night ----
+function windowTextures(curtain, light, { blinds = false, tv = false } = {}) {
+  const S = 128;
+  const draw = (night) => canvasTexture((x, w, h) => {
+    // The room: dim glass by day; at night a lamp-lit wall, brightest near the top middle.
+    if (night) {
+      const g = x.createRadialGradient(w * 0.5, h * 0.25, 4, w * 0.5, h * 0.45, w * 0.8);
+      g.addColorStop(0, light);
+      g.addColorStop(1, '#3a2410');
+      x.fillStyle = g;
+    } else {
+      const g = x.createLinearGradient(0, 0, w * 0.4, h);
+      g.addColorStop(0, '#5d7183');
+      g.addColorStop(0.55, '#26313b');
+      g.addColorStop(1, '#1b2229');
+      x.fillStyle = g;
+    }
+    x.fillRect(0, 0, w, h);
+    if (tv && night) {
+      x.fillStyle = 'rgba(120,170,255,0.55)';
+      x.fillRect(w * 0.38, h * 0.5, w * 0.24, h * 0.2);
+    }
+    if (blinds) {
+      for (let y = 0; y < h * 0.45; y += 6) {
+        x.fillStyle = night ? 'rgba(255,215,160,0.55)' : 'rgba(230,226,214,0.85)';
+        x.fillRect(0, y, w, 4);
+      }
+    }
+    // Curtains drawn back to either side, with soft folds.
+    for (const side of [0, 1]) {
+      const cw = w * 0.24;
+      const x0 = side ? w - cw : 0;
+      for (let i = 0; i < cw; i++) {
+        const fold = 0.75 + 0.25 * Math.sin((i / cw) * Math.PI * 5);
+        x.fillStyle = curtain;
+        x.globalAlpha = night ? 0.75 * fold : fold;
+        x.fillRect(x0 + i, 0, 1, h);
+      }
+      x.globalAlpha = 1;
+    }
+    if (!night) {
+      // A sky reflection streak across the glass.
+      const g = x.createLinearGradient(0, 0, w, h);
+      g.addColorStop(0.2, 'rgba(255,255,255,0)');
+      g.addColorStop(0.32, 'rgba(255,255,255,0.18)');
+      g.addColorStop(0.42, 'rgba(255,255,255,0)');
+      x.fillStyle = g;
+      x.fillRect(0, 0, w, h);
+    }
+  }, S, S);
+  return { day: draw(false), night: draw(true) };
+}
+
+const WINDOW_STYLES = [
+  ['#e9dfc6', '#ffc477'], ['#8fa58a', '#ffbe6e'], ['#c99a9a', '#ffd08a'], ['#44506e', '#ffb35c'],
+  ['#d8d0bf', '#ffe0a8', { blinds: true }], ['#b7a07e', '#ffc477', { tv: true }], ['#6e8fa6', '#ffcf94'],
+];
+let windowMatList = null;
+/** Window materials, each with its own bedtime (hour the lights go off, past midnight as 24+). */
+function windowMats() {
+  if (windowMatList) return windowMatList;
+  windowMatList = WINDOW_STYLES.map(([curtain, light, opts], i) => {
+    const t = windowTextures(curtain, light, opts);
+    const m = new THREE.MeshStandardMaterial({
+      map: t.day, emissiveMap: t.night, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.06, metalness: 0.15,
+    });
+    m.userData.unique = true; // keep each style its own draw so its lights can go out on their own
+    m.userData.off = [22.5, 23.5, 24.5, 25.5, 23, 26, 21.5][i];
+    return m;
+  });
+  return windowMatList;
+}
+
+function shopWindowMat() {
+  const t = canvasTexture((x, w, h) => {
+    x.fillStyle = '#fff6e6';
+    x.fillRect(0, 0, w, h);
+    for (let r = 0; r < 4; r++) {
+      x.fillStyle = '#c9b89a';
+      x.fillRect(0, h * (0.28 + r * 0.2), w, 5);
+      for (let i = 0; i < 30; i++) {
+        x.fillStyle = ['#d65050', '#4f7fd6', '#e8c040', '#56a85a', '#e07a30'][(i + r) % 5];
+        x.fillRect(i * (w / 30) + 2, h * (0.28 + r * 0.2) - 14, w / 30 - 4, 14);
+      }
+    }
+  }, 256, 128);
+  const day = canvasTexture((x, w, h) => {
+    const g = x.createLinearGradient(0, 0, w * 0.3, h);
+    g.addColorStop(0, '#7f97a8');
+    g.addColorStop(1, '#2b3640');
+    x.fillStyle = g;
+    x.fillRect(0, 0, w, h);
+  }, 256, 128);
+  const m = new THREE.MeshStandardMaterial({ map: day, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.05, metalness: 0.2 });
+  m.userData.unique = true;
+  m.userData.off = 30; // shops leave their lights on
+  return m;
+}
+
 export function buildWorld(scene) {
   const W = {
     colliders: [],
@@ -136,6 +299,17 @@ export function buildWorld(scene) {
     spots: {},
   };
   const add = (...objs) => { for (const o of objs) scene.add(o); return objs[0]; };
+  // Things that never move go here; at the end they are merged into a few big meshes.
+  const statics = new THREE.Group();
+  const addS = (...objs) => { for (const o of objs) statics.add(o); return objs[0]; };
+  // Every light in town after dark (see lights.js), and the windows that glow.
+  W.lightSpots = [];
+  const lightSpot = (x, y, z, o = {}) => W.lightSpots.push({ pos: new THREE.Vector3(x, y, z), color: 0xffd6a0, intensity: 30, range: 18, pool: 4, ...o });
+  W.windowMats = windowMats();
+  W.wetness = wetness;
+  // Spots kept clear of trees (driveways, parked cars).
+  const reserved = [];
+  const isReserved = (x, z, pad = 0) => reserved.some((r) => x > r[0] - pad && x < r[1] + pad && z > r[2] - pad && z < r[3] + pad);
   // Flat walkable slabs (road, sidewalks, floors). Characters stand on top of them.
   const slab = (mesh) => {
     const [width, height, depth] = mesh.userData.size;
@@ -159,7 +333,7 @@ export function buildWorld(scene) {
   // there. Each cell can go down in half-metre steps to 8 m.
   const YARD = { x0: -9, x1: 9, z0: -41, z1: -23, step: 0.5, max: 16 };
   W.yard = YARD;
-  const grassMat = pbr('grass', { repeat: 600 });
+  const grassMat = patchyGrass(pbr('grass', { repeat: 600 }));
   const grassUV = (x, z) => [(x + 1500) / 3000, (1500 - z) / 3000];
   const groundPiece = (x0, x1, z0, z1) => {
     const geo = new THREE.BufferGeometry();
@@ -171,10 +345,18 @@ export function buildWorld(scene) {
     m.receiveShadow = true;
     return add(m);
   };
-  groundPiece(-1500, YARD.x0, -1500, 1500);
-  groundPiece(YARD.x1, 1500, -1500, 1500);
+  // The land stops under the beach; past that is the lake bed, well below the waves.
+  const LAKE_BED = 140;
+  groundPiece(-1500, YARD.x0, -1500, LAKE_BED);
+  groundPiece(YARD.x1, 1500, -1500, LAKE_BED);
   groundPiece(YARD.x0, YARD.x1, -1500, YARD.z0);
-  groundPiece(YARD.x0, YARD.x1, YARD.z1, 1500);
+  groundPiece(YARD.x0, YARD.x1, YARD.z1, LAKE_BED);
+  {
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(3000, 1400), new THREE.MeshStandardMaterial({ color: 0x3a3a2c, roughness: 1 }));
+    bed.rotation.x = -Math.PI / 2;
+    bed.position.set(0, -3, LAKE_BED + 700);
+    add(bed);
+  }
 
   const NX = YARD.x1 - YARD.x0;
   const NZ = YARD.z1 - YARD.z0;
@@ -265,8 +447,8 @@ export function buildWorld(scene) {
   /** Share of the whole yard's dirt that has been dug out, 0..1. */
   W.holeProgress = () => holeDepth.reduce((a, b) => a + b, 0) / (NX * NZ * YARD.max);
 
-  const asphalt = pbr('asphalt');
-  const concrete = pbr('concrete');
+  const asphalt = wettable(pbr('asphalt'));
+  const concrete = wettable(pbr('concrete'), 0.35);
   // The town is a grid: three east-west streets crossed by four north-south avenues.
   // Ben's street is the middle one (z = 10).
   const GX = [-170, -78, 68, 160];
@@ -352,10 +534,10 @@ export function buildWorld(scene) {
   wall(-6, -12, -6, -10.2); // bathroom / hallway, with the bathroom door at z -10.2..-8.6
   wall(-6, -8.6, -6, -6);
 
-  const glass = mat(0x9cc6e0, { roughness: 0.1, metalness: 0.3, emissive: 0x332200, emissiveIntensity: 0 });
-  W.windowMat = glass;
+  const glass = mat(0x9cc6e0, { roughness: 0.1, metalness: 0.3 });
+  const benWin = [W.windowMats[0], W.windowMats[5]];
   for (const x of [-6.5, 5.5]) {
-    W.wallDecor.push(add(box(2.2, 1.3, 0.1, glass, x, 1.6, -5.82)));
+    W.wallDecor.push(add(box(2.2, 1.3, 0.1, benWin[x < 0 ? 0 : 1], x, 1.6, -5.82)));
     W.wallDecor.push(add(box(2.5, 0.12, 0.2, mat(0xffffff), x, 0.92, -5.78)));
   }
   W.wallDecor.push(add(box(2.4, 0.15, 0.4, mat(0xffffff), 0, 2.95, -5.8)));
@@ -366,6 +548,14 @@ export function buildWorld(scene) {
   add(roof);
   W.roof = roof;
   add(box(1.6, 0.03, 1, pbr('fabric', { color: 0x8a6a44 }), 0, 0.11, -5.2)); // doormat
+  // Ben's porch light, and a foundation and eave trim like the rest of the street.
+  const porchLamp = mat(0xfff3c4, { emissive: 0xffc870, emissiveIntensity: 0 });
+  W.wallDecor.push(add(box(0.22, 0.3, 0.18, porchLamp, -1.7, 2.3, -5.72)));
+  W.glowMats = [porchLamp];
+  lightSpot(-1.7, 2.2, -5.2, { intensity: 14, range: 9, pool: 2.6 });
+  const footing = pbr('block', { color: 0x9a9690 });
+  addS(box(20.6, 0.32, 0.16, footing, 0, 0.16, -20.23), box(0.16, 0.32, 14.6, footing, -10.23, 0.16, -13), box(0.16, 0.32, 14.6, footing, 10.23, 0.16, -13));
+  addS(box(8.95, 0.32, 0.16, footing, -5.68, 0.16, -5.77), box(8.95, 0.32, 0.16, footing, 5.68, 0.16, -5.77));
 
   // Ben's room
   const bed = box(1.8, 0.45, 2.4, pbr('wood', { color: 0x6e563e }), -8.6, 0.25, -18.6);
@@ -623,6 +813,117 @@ export function buildWorld(scene) {
     W.roof.visible = !inside;
   };
 
+  // ---- Shared house parts ----
+  const trim = mat(0xf6f4ee, { roughness: 0.55 });
+  const footingMat = pbr('block', { color: 0x8f8b84 });
+  const mulch = pbr('bark', { color: 0x4a3222, repeat: [4, 1] });
+  const shrubMats = [0x2f5a2a, 0x3b6b30, 0x27502c].map((c) => addSway(mat(c, { roughness: 0.9 }), { amp: 0.01, base: 0.2, flutter: 1 }));
+  const petals = [0xff6f91, 0xffd166, 0xffffff, 0xc77dff, 0xff9770, 0xe84a5f].map((c) => mat(c, { roughness: 0.9 }));
+  const leafMat = mat(0x4f9a4a, { roughness: 1 });
+  const porchLampMat = mat(0xfff3c4, { emissive: 0xffc870, emissiveIntensity: 0 });
+  W.glowMats.push(porchLampMat);
+  const shutterMats = [0x2f4a3a, 0x3a3f5a, 0x6a2e2e, 0x2a2a2a, 0x4a6a8a].map((c) => pbr('wood', { color: c }));
+  let winN = 0;
+  /**
+   * A framed window on a wall. `facing`: 'z+' / 'z-' for front and back walls, 'x+' / 'x-' for
+   * the sides; (wx, wz) is the wall's outer face.
+   */
+  const windowUnit = (wx, wz, facing, { w = 1.9, h = 1.3, y = 1.9, flowers = false, shutters = null, glassMat = null } = {}) => {
+    const alongX = facing[0] === 'z';
+    const out = facing[1] === '+' ? 1 : -1;
+    const place = (bw, bh, depth, material, py, off, slide = 0) => {
+      const m = alongX ? box(bw, bh, depth, material, wx + slide, py, wz + out * off) : box(depth, bh, bw, material, wx + out * off, py, wz + slide);
+      return addS(m);
+    };
+    const nW = W.windowMats.length;
+    const pane = glassMat ?? W.windowMats[(((winN++ * 5 + Math.floor(wx * 0.37)) % nW) + nW) % nW];
+    place(w + 0.24, h + 0.24, 0.08, trim, y, 0.02);
+    place(w, h, 0.08, pane, y, 0.05);
+    place(0.06, h, 0.08, trim, y, 0.08);
+    place(w, 0.06, 0.08, trim, y, 0.08);
+    place(w + 0.4, 0.08, 0.22, trim, y - h / 2 - 0.15, 0.1); // sill
+    if (shutters) for (const sd of [-1, 1]) place(0.5, h + 0.2, 0.06, shutters, y, 0.06, sd * (w / 2 + 0.38));
+    if (flowers) {
+      place(w + 0.1, 0.22, 0.3, pbr('wood', { color: 0x7a5a3c }), y - h / 2 - 0.3, 0.2);
+      for (let i = 0; i < 7; i++) {
+        const f = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), petals[(i + winN) % petals.length]);
+        const a = -w / 2 + 0.15 + (i * (w - 0.3)) / 6;
+        const fy = y - h / 2 - 0.13 + (i % 2) * 0.04;
+        f.position.set(alongX ? wx + a : wx + out * 0.22, fy, alongX ? wz + out * 0.22 : wz + a);
+        addS(f);
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), leafMat);
+        leaf.position.set(f.position.x + (alongX ? 0.08 : 0), fy - 0.06, f.position.z + (alongX ? 0 : 0.08));
+        addS(leaf);
+      }
+    }
+  };
+  /** A bed of shrubs along a front wall, from x0 to x1 at depth z (facing ±1). */
+  const shrubBed = (x0, x1, z, face, seed) => {
+    const len = x1 - x0;
+    addS(box(len, 0.06, 1.1, mulch, (x0 + x1) / 2, 0.04, z + face * 0.6));
+    for (let sx = x0 + 0.55; sx < x1 - 0.3; sx += 1.0 + ((seed * 7 + sx * 3) % 3) * 0.15) {
+      const r = 0.42 + (((sx * 13 + seed) % 5) / 5) * 0.2;
+      const b = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 2), shrubMats[Math.floor(Math.abs(sx * 7 + seed)) % 3]);
+      b.position.set(sx, r * 0.75, z + face * 0.6);
+      b.scale.set(1, 0.8, 0.9);
+      b.castShadow = true;
+      addS(b);
+      if (((sx * 5 + seed) % 4) < 1.2) {
+        for (let k = 0; k < 5; k++) {
+          const f = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), petals[(k + seed) % petals.length]);
+          f.position.set(sx + Math.cos(k * 1.3) * r * 0.7, r * 0.75 + Math.sin(k * 2.1) * r * 0.4 + 0.1, z + face * (0.6 + Math.sin(k * 1.3) * r * 0.6));
+          addS(f);
+        }
+      }
+    }
+  };
+  /** A white picket fence from x0 to x1 at depth z, with gaps (ranges) left open. */
+  const picketMat = mat(0xf4f2ea, { roughness: 0.6 });
+  const picketGeo = new THREE.BoxGeometry(0.08, 0.95, 0.04);
+  { // pointed tops
+    const pp = picketGeo.attributes.position;
+    for (let i = 0; i < pp.count; i++) if (pp.getY(i) > 0.4 && Math.abs(pp.getX(i)) > 0.03) pp.setY(i, 0.41);
+    picketGeo.computeVertexNormals();
+  }
+  const picketFence = (x0, x1, z, gaps = []) => {
+    const open = (x) => gaps.some(([a, b]) => x > a && x < b);
+    for (let x = x0; x <= x1; x += 0.16) {
+      if (open(x)) continue;
+      const p = new THREE.Mesh(picketGeo, picketMat);
+      p.position.set(x, 0.5, z);
+      p.castShadow = true;
+      addS(p);
+    }
+    let runStart = null;
+    for (let x = x0; x <= x1 + 0.2; x += 0.2) {
+      const isOpen = open(x) || x > x1;
+      if (!isOpen && runStart === null) runStart = x;
+      if (isOpen && runStart !== null) {
+        const a = runStart;
+        const b = Math.min(x - 0.2, x1);
+        if (b - a > 0.2) {
+          for (const ry of [0.3, 0.75]) addS(box(b - a, 0.07, 0.05, picketMat, (a + b) / 2, ry, z - 0.04));
+          collide(a, b, z - 0.08, z + 0.08);
+        }
+        runStart = null;
+      }
+    }
+  };
+  const mailbox = (x, z) => addS(cyl(0.05, 0.05, 1.1, mat(0x4a4a4a), x, 0.55, z), box(0.3, 0.26, 0.5, mat(0x2a2a2a, { metalness: 0.4, roughness: 0.5 }), x, 1.2, z));
+  const PARK_COLORS = [0x8a1c1c, 0xd8d8d4, 0x2b2d31, 0x4b5f3a, 0x9aa3ab, 0x6e4a2a, 0x1f3f6e, 0xc9b98f];
+  let parkedN = 0;
+  /** A parked car (static, lights off). `heading` 0 faces +Z. */
+  const parkCar = (x, z, heading) => {
+    const c = makeCar(PARK_COLORS[parkedN++ % PARK_COLORS.length], { parked: true });
+    c.group.position.set(x, 0, z);
+    c.group.rotation.y = heading;
+    addS(c.group);
+    const along = Math.abs(Math.sin(heading)) > 0.5;
+    if (along) collide(x - 2.3, x + 2.3, z - 1, z + 1);
+    else collide(x - 1, x + 1, z - 2.3, z + 2.3);
+    reserved.push([x - 2.5, x + 2.5, z - 2.5, z + 2.5]);
+  };
+
   // ---- Neighbors ----
   for (const [x, color] of [[-34, 0xc9d6df], [34, 0xe3c9a8]]) {
     solid(box(14, 3.4, 11, pbr('siding', { color }), x, 1.7, -12), 14, 11);
@@ -631,60 +932,48 @@ export function buildWorld(scene) {
     r.position.z = -12;
     add(r);
     slab(box(2, 0.05, 10, concrete, x, 0.025, 0));
+    addS(box(14.3, 0.34, 11.3, footingMat, x, 0.17, -12)); // foundation
+    addS(box(14.5, 0.24, 11.5, trim, x, 3.38, -12)); // eave trim
 
     // Front door with a frame, step and knob, in each neighbor's own colour.
     const front = -6.5;
-    const trim = mat(0xffffff, { roughness: 0.6 });
     const doorMat = mat(x < 0 ? 0xf08fb8 : 0x8f7fd6, { roughness: 0.5 });
-    add(box(1.5, 2.4, 0.1, trim, x, 1.2, front + 0.03));
-    add(box(1.2, 2.2, 0.1, doorMat, x, 1.1, front + 0.07));
-    add(box(0.5, 0.5, 0.04, glass, x, 1.75, front + 0.11)); // little window in the door
+    addS(box(1.5, 2.4, 0.1, trim, x, 1.2, front + 0.03));
+    addS(box(1.2, 2.2, 0.1, doorMat, x, 1.1, front + 0.07));
+    addS(box(0.5, 0.5, 0.04, W.windowMats[2], x, 1.75, front + 0.11)); // little window in the door
     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 10), mat(0xd9b24c, { roughness: 0.3, metalness: 0.8 }));
     knob.position.set(x + 0.45, 1.05, front + 0.16);
-    add(knob);
-    add(box(2.2, 0.16, 1, concrete, x, 0.08, front + 0.5)); // doorstep
-    add(box(0.9, 0.03, 0.6, mat(x < 0 ? 0xd9567f : 0x5b4aa8, { roughness: 1 }), x, 0.175, front + 0.55)); // doormat
+    addS(knob);
+    addS(box(2.2, 0.16, 1, concrete, x, 0.08, front + 0.5)); // doorstep
+    addS(box(0.9, 0.03, 0.6, mat(x < 0 ? 0xd9567f : 0x5b4aa8, { roughness: 1 }), x, 0.175, front + 0.55)); // doormat
 
-    // Windows: framed, with a cross bar; the front pair get flower boxes.
-    const win = (wx, wz, facing, w = 1.9, flowers = false) => {
-      // `facing`: 'z+' / 'z-' for the front and back walls, 'x+' / 'x-' for the sides.
-      const alongX = facing[0] === 'z';
-      const out = facing[1] === '+' ? 1 : -1;
-      const place = (bw, bh, depth, material, y, off, slide = 0) => {
-        const m = alongX ? box(bw, bh, depth, material, wx + slide, y, wz + out * off) : box(depth, bh, bw, material, wx + out * off, y, wz + slide);
-        add(m);
-      };
-      place(w + 0.24, 1.54, 0.08, trim, 1.9, 0.02);
-      place(w, 1.3, 0.08, glass, 1.9, 0.05);
-      place(0.06, 1.3, 0.08, trim, 1.9, 0.08);
-      place(w, 0.06, 0.08, trim, 1.9, 0.08);
-      place(w + 0.4, 0.08, 0.22, trim, 1.1, 0.1); // sill
-      if (flowers) {
-        place(w + 0.1, 0.22, 0.3, pbr('wood', { color: 0x7a5a3c }), 0.95, 0.2);
-        const petals = [0xff6f91, 0xffd166, 0xffffff, 0xc77dff, 0xff9770];
-        for (let i = 0; i < 7; i++) {
-          const f = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), mat(petals[(i + (x < 0 ? 0 : 2)) % petals.length], { roughness: 0.9 }));
-          f.position.set(wx - w / 2 + 0.15 + (i * (w - 0.3)) / 6, 1.12 + (i % 2) * 0.04, wz + out * 0.22);
-          add(f);
-          const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), mat(0x4f9a4a, { roughness: 1 }));
-          leaf.position.set(f.position.x + 0.08, 1.06, wz + out * 0.2);
-          add(leaf);
-        }
-      }
-    };
-    win(x - 4.2, front, 'z+', 2.2, true);
-    win(x + 4.2, front, 'z+', 2.2, true);
-    win(x - 3.5, -17.5, 'z-');
-    win(x + 3.5, -17.5, 'z-');
+    windowUnit(x - 4.2, front, 'z+', { w: 2.2, flowers: true, shutters: shutterMats[x < 0 ? 4 : 1] });
+    windowUnit(x + 4.2, front, 'z+', { w: 2.2, flowers: true, shutters: shutterMats[x < 0 ? 4 : 1] });
+    windowUnit(x - 3.5, -17.5, 'z-');
+    windowUnit(x + 3.5, -17.5, 'z-');
     for (const wz of [-9.5, -14.5]) {
-      win(x - 7, wz, 'x-', 1.7);
-      win(x + 7, wz, 'x+', 1.7);
+      windowUnit(x - 7, wz, 'x-', { w: 1.7 });
+      windowUnit(x + 7, wz, 'x+', { w: 1.7 });
     }
+    shrubBed(x - 6.6, x - 1.4, front, 1, x < 0 ? 3 : 8);
+    shrubBed(x + 1.4, x + 6.6, front, 1, x < 0 ? 5 : 2);
     // A porch light over the door
-    add(box(0.22, 0.26, 0.18, mat(0xfff3c4, { emissive: 0xffd77a, emissiveIntensity: 0.6 }), x + 1.05, 2.25, front + 0.1));
+    addS(box(0.22, 0.26, 0.18, porchLampMat, x + 1.05, 2.25, front + 0.1));
+    lightSpot(x + 1.05, 2.15, front + 0.6, { intensity: 14, range: 9, pool: 2.6 });
+    mailbox(x + 1.4, 4.4);
   }
 
   // ---- Businesses across the street ----
+  const shopGlass = shopWindowMat();
+  W.windowMats.push(shopGlass);
+  const awnings = {};
+  const awningMat = (accent) => (awnings[accent] ??= (() => {
+    const hex = `#${accent.toString(16).padStart(6, '0')}`;
+    const t = canvasTexture((x, cw, ch) => {
+      for (let i = 0; i < 8; i++) { x.fillStyle = i % 2 ? '#f4f0e6' : hex; x.fillRect((i * cw) / 8, 0, cw / 8, ch); }
+    }, 256, 64);
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.85 });
+  })());
   const shop = ({ cx, cz, w, d, h, wallColor, accent, text, fg, icon, surface = 'block' }) => {
     solid(box(w, h, d, pbr(surface, { color: wallColor }), cx, h / 2, cz), w, d);
     add(box(w + 0.4, 0.8, d + 0.4, mat(accent), cx, h + 0.4, cz));
@@ -692,12 +981,25 @@ export function buildWorld(scene) {
     s.position.set(cx, h - 0.9, cz - d / 2 - 0.06);
     s.rotation.y = Math.PI;
     add(s);
-    add(box(2.2, 2.4, 0.1, mat(0x2b3440, { roughness: 0.2, metalness: 0.4 }), cx, 1.2, cz - d / 2 - 0.05));
-    for (const off of [-w * 0.3, w * 0.3]) add(box(w * 0.22, 1.6, 0.08, mat(0x9cc6e0, { roughness: 0.1 }), cx + off, 1.6, cz - d / 2 - 0.05));
-    slab(box(w + 6, 0.04, 3, asphalt, cx, 0.02, cz - d / 2 - 1.5));
+    const fz = cz - d / 2;
+    addS(box(2.2, 2.4, 0.1, shopGlass, cx, 1.2, fz - 0.05)); // glass doors
+    addS(box(0.05, 2.4, 0.12, mat(0x2b2b2b, { metalness: 0.6, roughness: 0.4 }), cx, 1.2, fz - 0.08));
+    for (const off of [-w * 0.3, w * 0.3]) {
+      addS(box(w * 0.22 + 0.2, 1.8, 0.06, mat(0x2b2b2b, { metalness: 0.6, roughness: 0.4 }), cx + off, 1.6, fz - 0.03));
+      addS(box(w * 0.22, 1.6, 0.08, shopGlass, cx + off, 1.6, fz - 0.06));
+      // A striped awning over each window
+      const aw = box(w * 0.22 + 0.5, 0.06, 1.1, awningMat(accent), cx + off, 2.75, fz - 0.55);
+      aw.rotation.x = -0.32;
+      addS(aw);
+    }
+    addS(box(w + 0.2, 0.3, 0.3, footingMat, cx, 0.15, fz - 0.05)); // kerb along the front
+    slab(box(w + 6, 0.04, 3, asphalt, cx, 0.02, fz - 1.5));
+    // Light spilling out of the shop onto the lot after dark
+    lightSpot(cx, 2.4, fz - 1.6, { color: 0xfff1dc, intensity: 22, range: 12, pool: 3.4 });
   };
   shop({ cx: -50, cz: 25, w: 12, d: 10, h: 5, wallColor: 0xf2e4c9, accent: 0x702cb0, text: 'TACO BELL', fg: '#ffffff', icon: bellIcon, surface: 'stucco' });
-  add(box(0.1, 1.2, 1.6, mat(0x9cc6e0), -43.95, 1.6, 25)); // drive-thru window
+  add(box(0.1, 1.2, 1.6, shopGlass, -43.95, 1.6, 25)); // drive-thru window
+  lightSpot(-42.5, 2.4, 25, { color: 0xe0c0ff, intensity: 16, range: 9, pool: 2.6 });
   slab(box(5, 0.04, 16, asphalt, -40.5, 0.02, 25)); // drive-thru lane
   const dtSign = sign('DRIVE THRU →', '#702cb0', '#ffffff', 3, 0.7);
   dtSign.position.set(-40.5, 2.2, 16.6);
@@ -710,7 +1012,8 @@ export function buildWorld(scene) {
   W.spots.mart = new THREE.Vector3(-12, 0, 18.4);
 
   shop({ cx: 45, cz: 27, w: 14, d: 16, h: 14, wallColor: 0x8fa6b8, accent: 0x2d3e50, text: 'TECHCORP IT', fg: '#7fe0ff' });
-  for (let y = 4; y < 13; y += 2.6) add(box(13, 1.1, 0.08, mat(0x6fa8c8, { roughness: 0.1, metalness: 0.5 }), 45, y, 18.95));
+  const officeGlass = W.windowMats[6];
+  for (let y = 4; y < 13; y += 2.6) addS(box(13, 1.1, 0.08, officeGlass, 45, y, 18.95));
   W.spots.office = new THREE.Vector3(45, 0, 18.4);
 
   shop({ cx: 20, cz: 26, w: 12, d: 10, h: 5, wallColor: 0x8a8d78, accent: 0x7a1f1f, text: "BIG AL'S GUNS", fg: '#ffe9a8' });
@@ -718,20 +1021,64 @@ export function buildWorld(scene) {
 
   // Generic houses for the other lots. `face` is +1 if the front door looks toward +Z, -1 toward -Z.
   const sidingMats = {};
-  const houseColors = [0xd9c9a8, 0xbcc9d4, 0xc9b8b0, 0xb9c7a8, 0xd8d2c4, 0xa9b4c4];
+  const houseColors = [0xd9c9a8, 0xbcc9d4, 0xc9b8b0, 0xb9c7a8, 0xd8d2c4, 0xa9b4c4, 0xe6d8b8, 0x9fb0a0];
   const roofColors = [0x4d4d4d, 0x5a4034, 0x3f4a55, 0x6b3a30];
+  const doorColors = [0x7a2a2a, 0x2a4a6a, 0x2f5a3a, 0x3a3a3a, 0xd9c27a, 0x5c4630];
+  const brick = pbr('block', { color: 0x9a5646 });
   let houseN = 0;
   const house = (x, z, face) => {
-    const color = houseColors[houseN % houseColors.length];
+    const n = houseN++;
+    const color = houseColors[n % houseColors.length];
     const sm = (sidingMats[color] ??= pbr('siding', { color }));
-    solid(box(12, 3.2, 9, sm, x, 1.6, z), 12, 9);
-    const r = pyramidRoof(6.7, 2.6, 5.2, roofColors[houseN % roofColors.length], 3.2);
+    addS(box(12, 3.2, 9, sm, x, 1.6, z));
+    collide(x - 6, x + 6, z - 4.5, z + 4.5);
+    const r = pyramidRoof(6.7, 2.6, 5.2, roofColors[n % roofColors.length], 3.2);
     r.position.set(x, 3.2, z);
     add(r);
-    add(box(1.1, 2.1, 0.1, woodDark, x + 1.5, 1.05, z + face * 4.52)); // front door
-    for (const off of [-3, 4.2]) add(box(1.8, 1.2, 0.1, glass, x + off, 1.7, z + face * 4.52));
-    slab(box(1.6, 0.05, 8.7, concrete, x + 1.5, 0.025, z + face * 8.85)); // path to the sidewalk
-    houseN++;
+    addS(box(12.3, 0.34, 9.3, footingMat, x, 0.17, z));
+    addS(box(12.5, 0.24, 9.5, trim, x, 3.18, z)); // eave trim
+    if (n % 2 === 0) addS(box(0.9, 2.4, 0.9, brick, x - 3.2, 4.6, z - face * 1.2)); // chimney
+    const fz = z + face * 4.5; // the front wall
+    // Front door: frame, door, knob, step, porch light, and on some houses a little porch roof.
+    const dx = x + 1.5;
+    addS(box(1.35, 2.35, 0.1, trim, dx, 1.18, fz + face * 0.02));
+    addS(box(1.05, 2.1, 0.1, mat(doorColors[n % doorColors.length], { roughness: 0.45 }), dx, 1.05, fz + face * 0.06));
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), mat(0xd9b24c, { roughness: 0.3, metalness: 0.8 }));
+    knob.position.set(dx + 0.38, 1.0, fz + face * 0.14);
+    addS(knob);
+    addS(box(1.9, 0.16, 0.9, concrete, dx, 0.08, fz + face * 0.45));
+    if (n % 3 === 0) {
+      const porch = box(2.4, 0.12, 1.4, trim, dx, 2.65, fz + face * 0.7);
+      porch.rotation.x = face * 0.12;
+      addS(porch);
+      for (const px of [-1, 1]) addS(box(0.1, 2.6, 0.1, trim, dx + px * 1.05, 1.3, fz + face * 1.3));
+    }
+    addS(box(0.18, 0.24, 0.16, porchLampMat, dx - 0.95, 2.2, fz + face * 0.1));
+    lightSpot(dx - 0.95, 2.1, fz + face * 0.6, { intensity: 12, range: 8, pool: 2.4, lit: (h) => h > 17 || h < 6.5 - (n % 3) });
+    // Windows: two on the front with shutters, two on the back, one on each side.
+    const sh = n % 4 === 3 ? null : shutterMats[n % shutterMats.length];
+    windowUnit(x - 3, fz, face > 0 ? 'z+' : 'z-', { w: 1.8, h: 1.25, shutters: sh, flowers: n % 4 === 1 });
+    windowUnit(x + 4.3, fz, face > 0 ? 'z+' : 'z-', { w: 1.5, h: 1.25, shutters: sh });
+    windowUnit(x - 3, z - face * 4.5, face > 0 ? 'z-' : 'z+', { w: 1.6 });
+    windowUnit(x + 3, z - face * 4.5, face > 0 ? 'z-' : 'z+', { w: 1.6 });
+    windowUnit(x - 6, z, 'x-', { w: 1.5 });
+    windowUnit(x + 6, z, 'x+', { w: 1.5 });
+    shrubBed(x - 5.6, x + 0.4, fz, face, n);
+    slab(box(1.6, 0.05, 8.7, concrete, dx, 0.025, z + face * 8.85)); // path to the sidewalk
+    // Where the sidewalk is: the street this house faces.
+    const street = face > 0 ? GZ.find((g) => g > z) : [...GZ].reverse().find((g) => g < z);
+    const walkEdge = street - face * (ROAD / 2 + 1.8);
+    // A driveway down the side of the lot, mostly with a car in it.
+    const side = n % 2 ? 1 : -1;
+    const drX = x + side * 8.3;
+    const drLen = Math.abs(walkEdge - z);
+    slab(box(3.2, 0.05, drLen, concrete, drX, 0.024, (walkEdge + z) / 2));
+    if (n % 5 !== 2) parkCar(drX, z + face * 3.2, face > 0 ? 0 : Math.PI);
+    else reserved.push([drX - 2, drX + 2, Math.min(z, walkEdge), Math.max(z, walkEdge)]);
+    reserved.push([drX - 1.8, drX + 1.8, Math.min(z, walkEdge), Math.max(z, walkEdge)]);
+    // Some front yards are fenced, with gaps for the path and the driveway.
+    if (n % 3 !== 1) picketFence(x - 7, x + 7, walkEdge - face * 0.35, [[dx - 0.9, dx + 0.9], [drX - 1.8, drX + 1.8]]);
+    mailbox(dx + 1.1, walkEdge - face * 0.6);
   };
   const rowsX = { a: [-152, -130, -108], b: [-60, -38, -16, 6, 28, 50], c: [88, 110, 132] };
   for (const x of [...rowsX.a, ...rowsX.c, -60, 56]) house(x, -8, 1); // facing Ben's street
@@ -748,32 +1095,92 @@ export function buildWorld(scene) {
   // Ben never gets past them (see EDGE in main.js); that would be too far from home.
   {
 
-  // Mountains: rugged cones with snow on the tall ones.
-  const rock = new THREE.MeshStandardMaterial({ color: 0x6f6a62, roughness: 0.95, flatShading: true });
-  const rockDark = new THREE.MeshStandardMaterial({ color: 0x545049, roughness: 0.95, flatShading: true });
-  const snow = new THREE.MeshStandardMaterial({ color: 0xf2f4f7, roughness: 0.7, flatShading: true });
+  // Mountains: cones carved by noise into ridges and gullies, coloured by height and slope:
+  // forest at the foot, bare rock above, snow on the high peaks where it is not too steep.
+  const rock = pbr('stucco', { color: 0x8a847a, repeat: [2, 2], bump: 2.5 });
+  const rockDark = pbr('stucco', { color: 0x67625a, repeat: [2, 2], bump: 2.5 });
+  // Weathered boulders: a sphere squashed and dented by noise, with a flat-ish base and a few
+  // sharp planes knocked off it.
+  const boulderGeo = (r) => {
+    let g = new THREE.IcosahedronGeometry(r, 3);
+    g.deleteAttribute('normal');
+    g.deleteAttribute('uv');
+    g = mergeVertices(g);
+    const p = g.attributes.position;
+    const sd = rnd() * 50;
+    const cuts = [0, 1, 2].map(() => new THREE.Vector3(rnd() - 0.5, rnd() * 0.6, rnd() - 0.5).normalize());
+    const v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i);
+      const n = Math.sin(v.x * 1.9 / r + sd) * Math.sin(v.y * 2.3 / r + sd * 0.7) * Math.sin(v.z * 2.1 / r - sd);
+      v.multiplyScalar(1 + n * 0.22 + Math.sin(v.x * 6 / r + v.z * 5 / r + sd) * 0.04);
+      for (const c of cuts) { const d = v.dot(c) - r * 0.62; if (d > 0) v.addScaledVector(c, -d); }
+      if (v.y < -r * 0.35) v.y = -r * 0.35 - (v.y + r * 0.35) * 0.15;
+      p.setXYZ(i, v.x, v.y, v.z);
+    }
+    g.computeVertexNormals();
+    // Planar UVs so the rock texture has something to sit on.
+    const uv = new Float32Array(p.count * 2);
+    for (let i = 0; i < p.count; i++) { uv[i * 2] = (p.getX(i) + p.getZ(i)) / 3; uv[i * 2 + 1] = p.getY(i) / 3; }
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    return g;
+  };
+  const mountainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  const vn3 = (x, y, z) => {
+    const h = (i, j, k) => { const n = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return n - Math.floor(n); };
+    const ix = Math.floor(x); const iy = Math.floor(y); const iz = Math.floor(z);
+    const fx = x - ix; const fy = y - iy; const fz = z - iz;
+    const u = fx * fx * (3 - 2 * fx); const v = fy * fy * (3 - 2 * fy); const w = fz * fz * (3 - 2 * fz);
+    const l = (a, b, t) => a + (b - a) * t;
+    return l(l(l(h(ix, iy, iz), h(ix + 1, iy, iz), u), l(h(ix, iy + 1, iz), h(ix + 1, iy + 1, iz), u), v),
+      l(l(h(ix, iy, iz + 1), h(ix + 1, iy, iz + 1), u), l(h(ix, iy + 1, iz + 1), h(ix + 1, iy + 1, iz + 1), u), v), w);
+  };
+  const ridged = (x, y, z) => {
+    let sum = 0; let amp = 0.5; let f = 1;
+    for (let o = 0; o < 5; o++) { sum += amp * (1 - Math.abs(vn3(x * f, y * f, z * f) * 2 - 1)); amp *= 0.5; f *= 2.1; }
+    return sum;
+  };
+  const cForest = new THREE.Color(0x2a3d24);
+  const cGrass = new THREE.Color(0x4f6234);
+  const cRock = new THREE.Color(0x6d665c);
+  const cRockDark = new THREE.Color(0x4a4640);
+  const cSnow = new THREE.Color(0xeef1f5);
   const mountain = (x, z, r, h) => {
-    const geo = new THREE.ConeGeometry(r, h, 9, 5);
+    const geo = new THREE.ConeGeometry(r, h, 72, 30, true);
     const pos = geo.attributes.position;
+    const seed = rnd() * 100;
     for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i);
-      if (y > h / 2 - 0.01) continue; // leave the summit alone
-      const k = 1 + (rnd() - 0.5) * 0.45;
-      pos.setX(i, pos.getX(i) * k);
-      pos.setZ(i, pos.getZ(i) * k);
-      pos.setY(i, y + (rnd() - 0.5) * h * 0.06);
+      const px = pos.getX(i); const py = pos.getY(i); const pz = pos.getZ(i);
+      const t = (py + h / 2) / h; // 0 at the foot, 1 at the summit
+      const a = Math.atan2(pz, px);
+      const ca = Math.cos(a); const sa = Math.sin(a);
+      const n = ridged(ca * 1.6 + seed, sa * 1.6, t * 2.2);
+      // Ridges push out, gullies cut in; the foot spreads into gentle slopes.
+      const spread = 1 + (1 - t) ** 3 * 0.45;
+      const k = (0.72 + n * 0.55) * spread;
+      const lift = (n - 0.5) * h * 0.12 * Math.sin(Math.PI * Math.min(1, t * 1.2));
+      pos.setXYZ(i, px * k, py + lift, pz * k);
     }
     geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, rnd() < 0.5 ? rock : rockDark);
+    const nor = geo.attributes.normal;
+    const col = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+    const snowLine = h > 55 ? 0.62 : 1.2;
+    for (let i = 0; i < pos.count; i++) {
+      const t = (pos.getY(i) + h / 2) / h;
+      const flat = nor.getY(i); // 1 on flat ground, 0 on a cliff
+      const grain = vn3(pos.getX(i) * 0.15, pos.getY(i) * 0.15, pos.getZ(i) * 0.15);
+      c.copy(cForest).lerp(cGrass, grain * 0.5);
+      c.lerp(grain > 0.5 ? cRock : cRockDark, THREE.MathUtils.smoothstep(t + (0.5 - flat) * 0.3 + grain * 0.15, 0.22, 0.42));
+      c.lerp(cSnow, THREE.MathUtils.smoothstep(t + flat * 0.25 + grain * 0.12, snowLine, snowLine + 0.12));
+      col.set([c.r, c.g, c.b], i * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const m = new THREE.Mesh(geo, mountainMat);
     m.position.set(x, h / 2 - 2, z);
     m.rotation.y = rnd() * Math.PI;
-    add(m);
-    if (h > 55) {
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.3, h * 0.28, 9, 1), snow);
-      cap.position.set(x, h - 2 - h * 0.14 + 0.4, z);
-      cap.rotation.y = m.rotation.y;
-      add(cap);
-    }
+    m.receiveShadow = true;
+    addS(m);
   };
   for (let x = -330; x <= 320; x += 46) {
     mountain(x + (rnd() - 0.5) * 20, -168 - rnd() * 24, 46 + rnd() * 22, 46 + rnd() * 34); // front range
@@ -790,7 +1197,7 @@ export function buildWorld(scene) {
     // Crags and boulders in among the trees, close enough to see from the road
     for (let z = -98; z <= 104; z += 7 + rnd() * 7) {
       const r = 3 + rnd() * 5;
-      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), rnd() < 0.5 ? rock : rockDark);
+      const b = new THREE.Mesh(boulderGeo(r), rnd() < 0.5 ? rock : rockDark);
       b.position.set((side > 0 ? 196 : -206) + side * rnd() * 16, r * 0.45, z);
       b.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
       b.scale.y = 0.8 + rnd() * 0.9;
@@ -801,12 +1208,12 @@ export function buildWorld(scene) {
   // Foothill boulders right at the north edge
   for (let x = -200; x <= 190; x += 9 + rnd() * 6) {
     const r = 2.5 + rnd() * 4;
-    const b = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), rnd() < 0.5 ? rock : rockDark);
+    const b = new THREE.Mesh(boulderGeo(r), rnd() < 0.5 ? rock : rockDark);
     b.position.set(x, r * 0.35, -100 - rnd() * 12);
     b.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
     b.scale.y = 0.6 + rnd() * 0.5;
     b.castShadow = true;
-    add(b);
+    addS(b);
   }
 
   // Woods: thick stands of pines, drawn as two instanced meshes.
@@ -820,9 +1227,29 @@ export function buildWorld(scene) {
   // A dense front row so the tree line reads as a wall
   for (let z = -100; z <= 104; z += 3.2) { pines.push([183 + rnd() * 4, z + rnd() * 2, 1 + rnd() * 0.6]); pines.push([-193 - rnd() * 4, z + rnd() * 2, 1 + rnd() * 0.6]); }
   const trunkGeo = new THREE.CylinderGeometry(0.18, 0.32, 3, 7).translate(0, 1.5, 0);
-  const needleGeo = new THREE.ConeGeometry(2.1, 8.5, 8).translate(0, 6.6, 0);
+  // Pines are built from drooping tiers of boughs rather than one cone.
+  const needleGeo = (() => {
+    const tiers = [[2.5, 3.6, 3.4], [2.05, 3.2, 5.2], [1.6, 2.9, 6.9], [1.1, 2.6, 8.4], [0.6, 2.0, 9.7]];
+    const parts = tiers.map(([r, hgt, y], i) => {
+      const g = new THREE.ConeGeometry(r, hgt, 9, 2, true);
+      const p = g.attributes.position;
+      for (let k = 0; k < p.count; k++) {
+        const a = Math.atan2(p.getZ(k), p.getX(k));
+        const rr = 1 + 0.12 * Math.sin(a * 5 + i * 2.1); // ragged bough tips
+        p.setX(k, p.getX(k) * rr);
+        p.setZ(k, p.getZ(k) * rr);
+        if (p.getY(k) < -hgt / 2 + 0.01) p.setY(k, p.getY(k) - 0.25 * (0.5 + 0.5 * Math.sin(a * 9 + i))); // drooping hem
+      }
+      g.rotateY(i * 0.7);
+      g.translate(0, y, 0);
+      return g.toNonIndexed();
+    });
+    const g = mergeGeometries(parts);
+    g.computeVertexNormals();
+    return g;
+  })();
   const trunks = new THREE.InstancedMesh(trunkGeo, pbr('bark', { color: 0x5c432c, repeat: [2, 2] }), pines.length);
-  const needles = new THREE.InstancedMesh(needleGeo, new THREE.MeshStandardMaterial({ color: 0x24492c, roughness: 0.95 }), pines.length);
+  const needles = new THREE.InstancedMesh(needleGeo, addSway(new THREE.MeshStandardMaterial({ color: 0x24492c, roughness: 0.92, side: THREE.DoubleSide }), { amp: 0.008, base: 3, flutter: 0.15 }), pines.length);
   const at = new THREE.Object3D();
   const green = new THREE.Color();
   pines.forEach(([x, z, sc], i) => {
@@ -837,107 +1264,36 @@ export function buildWorld(scene) {
   needles.castShadow = true;
   add(trunks, needles);
 
-  // The lake, with a sandy shore.
-  const sand = new THREE.Mesh(new THREE.PlaneGeometry(700, 14), new THREE.MeshStandardMaterial({ color: 0xd9c693, roughness: 0.95 }));
+  // The lake, with a sandy shore that runs on under the shallows.
+  const sandMat = pbr('stucco', { color: 0xd9c693, repeat: [140, 5], bump: 1.4 });
+  const sand = new THREE.Mesh(new THREE.PlaneGeometry(700, 34), sandMat);
   sand.rotation.x = -Math.PI / 2;
-  sand.position.set(-5, 0.03, 113);
+  sand.position.set(-5, 0.03, 123);
   sand.receiveShadow = true;
   add(sand);
-  // Ripples: a tiling normal map built from a handful of sine waves, so its edges match.
-  const rippleTex = (() => {
-    const N = 256;
-    const c = document.createElement('canvas');
-    c.width = c.height = N;
-    const ctx2 = c.getContext('2d');
-    const img = ctx2.createImageData(N, N);
-    const waves = [[1, 2, 0.0, 1], [3, -1, 1.3, 0.7], [-2, 3, 2.1, 0.6], [5, 2, 0.7, 0.35], [-4, -5, 3.9, 0.3], [7, -3, 5.2, 0.2], [2, 9, 1.9, 0.15]];
-    const TAU = Math.PI * 2;
-    for (let y = 0; y < N; y++) {
-      for (let x = 0; x < N; x++) {
-        let dx = 0;
-        let dy = 0;
-        for (const [fx, fy, ph, amp] of waves) {
-          const cs = Math.cos(TAU * ((fx * x + fy * y) / N) + ph) * amp;
-          dx += cs * fx;
-          dy += cs * fy;
-        }
-        const n = new THREE.Vector3(-dx * 0.16, -dy * 0.16, 1).normalize();
-        const k = (y * N + x) * 4;
-        img.data[k] = (n.x * 0.5 + 0.5) * 255;
-        img.data[k + 1] = (n.y * 0.5 + 0.5) * 255;
-        img.data[k + 2] = (n.z * 0.5 + 0.5) * 255;
-        img.data[k + 3] = 255;
-      }
-    }
-    ctx2.putImageData(img, 0, 0);
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(900 / 14, 420 / 14);
-    t.anisotropy = 8;
-    return t;
-  })();
-  // Pale and green in the shallows, deep blue further out.
-  const waterGeo = new THREE.PlaneGeometry(900, 420, 110, 70);
-  {
-    const wp = waterGeo.attributes.position;
-    const col = new Float32Array(wp.count * 3);
-    const shallow = new THREE.Color(0x3a8f98);
-    const deep = new THREE.Color(0x0c3f6e);
-    const foam = new THREE.Color(0xd8eef0);
-    const tmp = new THREE.Color();
-    for (let i = 0; i < wp.count; i++) {
-      const out = 210 - wp.getY(i); // metres from the shore
-      tmp.copy(shallow).lerp(deep, THREE.MathUtils.smoothstep(out, 1, 40));
-      tmp.lerp(foam, 0.55 * (1 - THREE.MathUtils.smoothstep(out, 0, 5)));
-      col.set([tmp.r, tmp.g, tmp.b], i * 3);
-    }
-    waterGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  }
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, vertexColors: true, roughness: 0.12, metalness: 0, envMapIntensity: 0.8,
-    normalMap: rippleTex, normalScale: new THREE.Vector2(0.4, 0.4),
-  });
-  const waterTime = { value: 0 };
-  let shaderRipples = false;
-  waterMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = waterTime;
-    // A slow swell that laps at the sand...
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        transformed.z += sin(position.x * 0.11 + uTime * 0.9) * 0.024 + sin(position.y * 0.19 - uTime * 0.7) * 0.02 + sin((position.x + position.y) * 0.05 + uTime * 0.4) * 0.012; // stays above the lake bed`);
-    // ...and two layers of ripples drifting across each other.
-    const one = 'texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0';
-    const chunk = THREE.ShaderChunk.normal_fragment_maps;
-    if (chunk.includes(one)) {
-      shaderRipples = true;
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;')
-        .replace('#include <normal_fragment_maps>', chunk.replace(one,
-          'normalize( 0.6 * ( texture2D( normalMap, vNormalMapUv.yx * 1.37 + uTime * vec2( 0.021, 0.013 ) ).xyz * 2.0 - 1.0 ) + ( texture2D( normalMap, vNormalMapUv * 0.29 + uTime * vec2( -0.006, 0.009 ) ).xyz * 2.0 - 1.0 ) )'));
-    }
-  };
-  const water = new THREE.Mesh(waterGeo, waterMat);
-  water.rotation.x = -Math.PI / 2;
-  water.position.set(-5, 0.07, 118 + 210);
-  water.receiveShadow = true;
-  add(water);
-  W.water = water;
+  // Darker, damp sand where the waves reach.
+  const damp = new THREE.Mesh(new THREE.PlaneGeometry(700, 3.2), new THREE.MeshStandardMaterial({ color: 0x9c8a62, roughness: 0.45, transparent: true, opacity: 0.7, depthWrite: false }));
+  damp.rotation.x = -Math.PI / 2;
+  damp.position.set(-5, 0.035, 117.2);
+  damp.receiveShadow = true;
+  add(damp);
+  const lake = makeLake({ w: 900, d: 420, cx: -5, shore: 118, y: 0.07 });
+  add(lake.mesh);
+  W.lake = lake;
+  W.water = lake.mesh;
   /** Advance the lake. `t` is seconds. */
-  W.updateWater = (t) => {
-    waterTime.value = t;
-    if (!shaderRipples) rippleTex.offset.set(t * 0.02, t * 0.012); // plain drift if the shader hook did not take
-  };
+  W.updateWater = (t) => lake.update(t);
   // A little dock and some shore rocks
   slab(box(2.4, 0.2, 12, pbr('wood', { color: 0x8a6a45 }), 6, 0.5, 122)); // safe to stand on
-  for (const [dx, dz] of [[-1, -5], [1, -5], [-1, 0], [1, 0], [-1, 5], [1, 5]]) add(cyl(0.14, 0.14, 1.6, mat(0x5c4630), 6 + dx, 0, 122 + dz, 8));
+  for (const [dx, dz] of [[-1, -5], [1, -5], [-1, 0], [1, 0], [-1, 5], [1, 5]]) addS(cyl(0.14, 0.14, 1.6, pbr('wood', { color: 0x5c4630 }), 6 + dx, 0, 122 + dz, 8));
   for (let x = -180; x <= 170; x += 14 + rnd() * 16) {
     const r = 0.6 + rnd() * 1.3;
     if (Math.abs(x - 6) < 5) continue; // keep the dock clear
-    const b = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), rock);
+    const b = new THREE.Mesh(boulderGeo(r), rock);
     b.position.set(x, r * 0.3, 116 + rnd() * 4);
     b.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
-    add(b);
+    b.castShadow = b.receiveShadow = true;
+    addS(b);
   }
   }
 
@@ -958,19 +1314,44 @@ export function buildWorld(scene) {
   for (const [tx, z] of trees) {
     // Nothing grows in the back yard itself; those trees stand just outside it.
     const x = W.inYard(tx, z) ? (tx < 0 ? YARD.x0 - 3 : YARD.x1 + 3) : tx;
+    if (isReserved(x, z, 1)) continue; // a driveway or a parked car is there
     const t = makeTree(0.9 + ((x * 7 + z * 3) % 5) * 0.08);
     t.position.set(x, 0, z);
-    add(t);
+    t.rotation.y = x * 1.7 + z;
+    addS(t);
     collide(x - 0.35, x + 0.35, z - 0.35, z + 0.35);
   }
+  // Street lamps: a tapered pole, an arm out over the road and a lamp head with a glowing lens.
+  // Ben's street has them every 30 m on the house side; the other streets alternate sides.
+  const poleMat = mat(0x2e3236, { roughness: 0.5, metalness: 0.6 });
+  const lensMat = mat(0xfff3c4, { emissive: 0xffd08a, emissiveIntensity: 0 });
+  W.glowMats.push(lensMat);
   W.lampMats = [];
-  for (let x = -90; x <= 90; x += 30) {
-    add(cyl(0.08, 0.1, 4.2, mat(0x3a3a3a), x, 2.1, 4.5, 8));
-    const bulbMat = mat(0xfff3c4, { emissive: 0xffd77a, emissiveIntensity: 0 });
-    W.lampMats.push(bulbMat);
-    add(box(0.7, 0.2, 0.4, bulbMat, x, 4.25, 4.9));
-    collide(x - 0.15, x + 0.15, 4.35, 4.65);
+  const streetLamp = (x, z, dir) => {
+    addS(cyl(0.07, 0.11, 4.6, poleMat, x, 2.3, z, 10));
+    addS(cyl(0.16, 0.2, 0.35, poleMat, x, 0.17, z, 10)); // base
+    const arm = cyl(0.04, 0.04, 1.3, poleMat, x, 4.55, z + dir * 0.6, 8);
+    arm.rotation.x = Math.PI / 2;
+    addS(arm);
+    addS(box(0.5, 0.16, 0.7, poleMat, x, 4.55, z + dir * 1.25));
+    addS(box(0.36, 0.05, 0.5, lensMat, x, 4.46, z + dir * 1.25));
+    collide(x - 0.15, x + 0.15, z - 0.15, z + 0.15);
+    lightSpot(x, 4.2, z + dir * 1.25, { intensity: 110, range: 26, pool: 7, glow: 1.4 });
+  };
+  for (let x = -90; x <= 90; x += 30) streetLamp(x, 4.5, 1);
+  for (const x of [-165, -135, -112, 112, 135, 150]) streetLamp(x, 4.5, 1);
+  for (const z of GZ) {
+    for (let x = GX[0] + 14, k = 0; x < GX[3] - 6; x += 32, k++) {
+      if (GX.some((ax) => Math.abs(x - ax) < 9)) continue;
+      if (z === 10) { if (k % 2) streetLamp(x, 16.4, -1); continue; } // the shop side of Ben's street
+      const north = k % 2 === 0;
+      const lz = north ? z - 5.5 : z + 5.5;
+      if (isReserved(x, lz, 1.5)) continue;
+      streetLamp(x, lz, north ? 1 : -1);
+    }
   }
+  // The avenues get a lamp at every corner.
+  for (const x of GX) for (const z of GZ) streetLamp(x + 6.4, z + 6.4, -1);
 
   // ---- Women walking around (Ben's natural predators) ----
   const outfits = [
@@ -1053,6 +1434,100 @@ export function buildWorld(scene) {
     add(h.group);
     W.npcs.push({ h, ax: nb.x, bx: nb.x, z: -2.5, speed: 0, dir: 1, walkT: 0, waveCd: 0, friendly: true, name: nb.name, chatAt: -999 });
   }
+
+  // ---- Grass tufts scattered over every lawn and verge, swaying in the wind ----
+  {
+    const blade = (a, lean, hgt) => {
+      const c = Math.cos(a);
+      const sn = Math.sin(a);
+      const w = 0.035;
+      // A tapered blade bending away from the centre: base pair, middle pair, tip.
+      return [
+        -c * w, 0, -sn * w, c * w, 0, sn * w, c * w * 0.6 + sn * lean * 0.4, hgt * 0.55, sn * w * 0.6 - c * lean * 0.4,
+        -c * w, 0, -sn * w, c * w * 0.6 + sn * lean * 0.4, hgt * 0.55, sn * w * 0.6 - c * lean * 0.4, -c * w * 0.6 + sn * lean * 0.4, hgt * 0.55, -sn * w * 0.6 - c * lean * 0.4,
+        -c * w * 0.6 + sn * lean * 0.4, hgt * 0.55, -sn * w * 0.6 - c * lean * 0.4, c * w * 0.6 + sn * lean * 0.4, hgt * 0.55, sn * w * 0.6 - c * lean * 0.4, sn * lean, hgt, -c * lean,
+      ];
+    };
+    const verts = [];
+    const cols = [];
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + i * 0.4;
+      const hgt = 0.6 + (i % 3) * 0.2;
+      const b = blade(a, 0.12 + (i % 2) * 0.1, hgt);
+      for (let k = 0; k < b.length; k += 3) {
+        verts.push(b[k] + Math.cos(a) * 0.04, b[k + 1], b[k + 2] + Math.sin(a) * 0.04);
+        const t = b[k + 1] / hgt; // dark at the root, sunlit at the tip
+        cols.push(0.3 + 0.5 * t, 0.36 + 0.48 * t, 0.24 + 0.36 * t);
+      }
+    }
+    const tuftGeo = new THREE.BufferGeometry();
+    tuftGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    tuftGeo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    tuftGeo.computeVertexNormals();
+    // Normals straight up, so tufts take the light like the lawn they grow from.
+    const nrm = tuftGeo.attributes.normal;
+    for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
+    const tuftMat = addSway(new THREE.MeshStandardMaterial({ color: 0x4f7a30, vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), { amp: 0.25, base: 0.0, flutter: 1.5 });
+    const inLawnTiles = (x, z) => z > -5 && z < 3 && ((x > -10 && x < -1.5) || (x > 2 && x < 10.5));
+    const blocked = (x, z) => W.groundAt(x, z) > 0.001 || W.inYard(x, z) || inLawnTiles(x, z)
+      || W.colliders.some((c) => x > c.minX - 0.3 && x < c.maxX + 0.3 && z > c.minZ - 0.3 && z < c.maxZ + 0.3);
+    const spotsT = [];
+    let tries = 0;
+    while (spotsT.length < 38000 && tries++ < 130000) {
+      const x = -186 + rnd() * 370;
+      const z = -98 + rnd() * 212;
+      if (z > 104) continue; // the beach
+      if (!blocked(x, z)) spotsT.push([x, z]);
+    }
+    // In 40 m chunks, so off-screen and distant patches are skipped (they are tiny from afar).
+    const chunks = new Map();
+    for (const sp of spotsT) {
+      const key = `${Math.floor(sp[0] / 40)},${Math.floor(sp[1] / 40)}`;
+      if (!chunks.has(key)) chunks.set(key, []);
+      chunks.get(key).push(sp);
+    }
+    const tufts = new THREE.Group();
+    const o = new THREE.Object3D();
+    const c = new THREE.Color();
+    for (const list of chunks.values()) {
+      const im = new THREE.InstancedMesh(tuftGeo, tuftMat, list.length);
+      list.forEach(([x, z], i) => {
+        o.position.set(x, 0, z);
+        o.rotation.y = rnd() * 6.28;
+        const sc = 0.16 + rnd() * 0.18;
+        o.scale.set(sc * (1.5 + rnd() * 0.8), sc, sc * (1.5 + rnd() * 0.8));
+        o.updateMatrix();
+        im.setMatrixAt(i, o.matrix);
+        im.setColorAt(i, c.setRGB(0.85 + rnd() * 0.3, 0.9 + rnd() * 0.2, 0.7 + rnd() * 0.3));
+      });
+      im.computeBoundingSphere();
+      im.receiveShadow = true;
+      im.userData.centre = im.boundingSphere.center.clone();
+      tufts.add(im);
+    }
+    add(tufts);
+    W.tufts = tufts;
+    /** Hide grass chunks far from the camera. */
+    W.cullTufts = (cam) => {
+      for (const im of tufts.children) im.visible = im.userData.centre.distanceToSquared(cam) < 95 * 95;
+    };
+    W.lake.hideInMirror.push(tufts);
+  }
+
+  for (const n of W.npcs) W.lake.hideInMirror.push(n.h.group);
+  bakeStatic(statics, scene);
+
+  /** Night lighting: porch lights, street lamps and windows, which go dark at their own bedtimes. */
+  W.updateNight = (dark, hour) => {
+    for (const m of W.glowMats) m.emissiveIntensity = dark * 3;
+    W.lampMats = W.glowMats;
+    const late = hour < 12 ? hour + 24 : hour; // hours past midnight count on from 24
+    for (const m of W.windowMats) {
+      const on = late < m.userData.off && (hour > 16 || hour < 12) ? 1 : 0;
+      m.userData.lit = (m.userData.lit ?? 0) + (on - (m.userData.lit ?? 0)) * 0.05;
+      m.emissiveIntensity = dark * 1.6 * m.userData.lit;
+    }
+  };
 
   return W;
 }

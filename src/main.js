@@ -5,6 +5,10 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { makeWeather } from './weather.js';
+import { makeTownLights } from './lights.js';
+import { updateWind } from './wind.js';
 import { buildWorld, HOUSE } from './world.js';
 import { makeBen, animateWalk, animateRun, makeWeapon, makeRocket, makeBeerBottle, makeFood } from './models.js';
 import * as UI from './ui.js';
@@ -25,7 +29,7 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.45;
+renderer.toneMappingExposure = 0.5;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -48,17 +52,52 @@ composer.addPass(gtao);
 const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.7, 3.0);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
+// A last touch in display space: a gentle filmic curve, a little warmth, and a soft vignette.
+const grade = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uWarm: { value: 0.03 }, uVig: { value: 0.32 }, uSat: { value: 1.06 } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float uWarm; uniform float uVig; uniform float uSat; varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+      c.rgb = mix(vec3(l), c.rgb, uSat);
+      c.rgb += vec3(uWarm, uWarm * 0.4, -uWarm * 0.6) * (1.0 - l);
+      c.rgb = mix(c.rgb, c.rgb * c.rgb * (3.0 - 2.0 * c.rgb), 0.18); // a touch more contrast
+      vec2 d = vUv - 0.5;
+      c.rgb *= 1.0 - uVig * smoothstep(0.25, 0.85, dot(d, d) * 2.2);
+      gl_FragColor = c;
+    }`,
+});
+composer.addPass(grade);
 const { settings } = Pause; // the pause menu's settings; F toggles the effects for slower machines
 
 // ---- Sky: physically based atmosphere with a visible sun disc ----
 const sky = new Sky();
 sky.scale.setScalar(2000);
 sky.material.fog = false;
-Object.assign(sky.material.uniforms.turbidity, { value: 2.5 });
-Object.assign(sky.material.uniforms.rayleigh, { value: 2.2 });
-Object.assign(sky.material.uniforms.mieCoefficient, { value: 0.004 });
-Object.assign(sky.material.uniforms.mieDirectionalG, { value: 0.82 });
+Object.assign(sky.material.uniforms.turbidity, { value: 3.2 });
+Object.assign(sky.material.uniforms.rayleigh, { value: 1.4 });
+Object.assign(sky.material.uniforms.mieCoefficient, { value: 0.003 });
+Object.assign(sky.material.uniforms.mieDirectionalG, { value: 0.86 });
 scene.add(sky);
+// The raw atmosphere is very bright; tone it down so it reads blue rather than white, and let
+// cloud cover grey it out.
+const skyGain = { value: 0.62 };
+// In fog (or under heavy cloud) the sky melts into the fog colour toward the horizon.
+const skyFog = { value: 0 };
+const skyFogColor = { value: new THREE.Color() };
+sky.material.onBeforeCompile = (shader) => {
+  shader.uniforms.uSkyGain = skyGain;
+  shader.uniforms.uSkyFog = skyFog;
+  shader.uniforms.uSkyFogColor = skyFogColor;
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', 'uniform float uSkyGain;\nuniform float uSkyFog;\nuniform vec3 uSkyFogColor;\nvoid main() {')
+    .replace('gl_FragColor = vec4( retColor, 1.0 );', `
+      vec3 skyC = retColor * uSkyGain;
+      float toFog = uSkyFog * (1.0 - smoothstep(-0.05, 0.25 + 1.1 * uSkyFog, direction.y));
+      gl_FragColor = vec4(mix(skyC, uSkyFogColor, clamp(toFog, 0.0, 1.0)), 1.0);`);
+};
 
 // The same sky, rendered into an environment map, lights and reflects off everything.
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -66,6 +105,7 @@ const envScene = new THREE.Scene();
 const envSky = new Sky();
 envSky.scale.setScalar(2000);
 envSky.material.uniforms = sky.material.uniforms; // share sun position and atmosphere
+envSky.material.onBeforeCompile = sky.material.onBeforeCompile;
 envScene.add(envSky);
 let envRT = null;
 let envAt = -999;
@@ -109,19 +149,35 @@ const MOON_BLUE = new THREE.Color(0x9db8ff);
 
 const world = buildWorld(scene);
 
-// Lights that come on after dark: street lamps and the lamps inside the house.
+// Lights that come on after dark: the lamps inside the house...
 const nightLights = [];
-for (let x = -90; x <= 90; x += 30) {
-  const l = new THREE.PointLight(0xffd9a0, 0, 26, 1.6);
-  l.position.set(x, 4, 5.2);
-  nightLights.push(l);
-}
 for (const [x, z] of [[-6.5, -13], [3.5, -13]]) {
   const l = new THREE.PointLight(0xffe2b8, 0, 18, 1.4);
   l.position.set(x, 2.6, z);
   nightLights.push(l);
 }
 scene.add(...nightLights);
+// ...and every street lamp, porch light and shop front in town, through a pool of real lights.
+const townLights = makeTownLights(scene, world.lightSpots, 10);
+
+// Weather: clouds, rain, fog, storms. The clouds are baked into the sky's environment map too.
+const weather = makeWeather(scene, { onThunder: (far) => Audio.thunder(far) });
+envScene.add(weather.envClouds);
+world.lake.hideInMirror.push(...weather.rainParts);
+if (import.meta.env.DEV) window.__weather = weather;
+
+// The sedan's headlights and tail lights.
+const headlights = [];
+for (const sx of [-0.66, 0.66]) {
+  const l = new THREE.SpotLight(0xfff1d8, 0, 48, 0.52, 0.55, 1.4);
+  l.position.set(sx, 0.72, 2.25);
+  l.target.position.set(sx * 1.6, -0.3, 14);
+  world.car.group.add(l, l.target);
+  headlights.push(l);
+}
+const tailGlow = new THREE.PointLight(0xff2010, 0, 7, 2);
+tailGlow.position.set(0, 0.7, -2.6);
+world.car.group.add(tailGlow);
 
 // ---------------- Ben & his car ----------------
 const ben = makeBen();
@@ -421,7 +477,6 @@ function updateDig(dt) {
 function enterCar() {
   player.inCar = true;
   sfx.door();
-  ben.group.visible = false;
   if (!enterCar.shown) { enterCar.shown = true; UI.toast('Ben gets into the blue sedan. W/S to drive, A/D to steer, Space is the handbrake (hold it in a turn to drift), E to get out.'); }
   else if (Math.random() < 0.5) UI.toast(`Ben: "${line('carIn')}"`);
 }
@@ -434,6 +489,7 @@ function exitCar() {
   player.pos.copy(car.pos).addScaledVector(left, 1.9);
   resolve(player.pos, 0.4);
   ben.group.visible = true;
+  ben.armL.rotation.z = ben.armR.rotation.z = 0;
 }
 
 function panic() {
@@ -775,7 +831,7 @@ function swoon() {
       [0xff3d7f, 0xff6fa5, 0xffa0c4][i % 3], 1.4 + Math.random() * 0.8, 0.09 + Math.random() * 0.06, -0.25, true);
   }
 }
-if (import.meta.env.DEV) window.__ben = { loop: () => loop(), camera, PROPS, playWoW, S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
+if (import.meta.env.DEV) window.__ben = { loop: () => loop(), camera, renderer, scene, composer, PROPS, playWoW, S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
 
 // ---------------- Input ----------------
 const keys = {};
@@ -1139,6 +1195,7 @@ function updateCar(dt) {
   const handbrake = !!keys.Space;
   const drifting = handbrake && Math.abs(car.speed) > 4;
   if (handbrake) car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), (drifting ? 4.5 : 30) * dt);
+  car.braking = handbrake || (throttle < 0 && car.speed > 0.5) || (throttle > 0 && car.speed < -0.5);
   car.speed = THREE.MathUtils.clamp(car.speed, -7, 24);
   car.heading += steer * (drifting ? 2.5 : 1.9) * dt * THREE.MathUtils.clamp(car.speed / 7, -1, 1);
   // `dir` is the way the car is actually travelling; grip pulls it round to where the nose points.
@@ -1760,7 +1817,16 @@ function updateNPCs(dt) {
 
 let nightAmt = 0;
 let isInside = true;
-function updateLighting() {
+const HEMI_SKY_DAY = new THREE.Color(0xcfe4ff);
+const HEMI_SKY_DUSK = new THREE.Color(0xffc49a);
+const HEMI_SKY_NIGHT = new THREE.Color(0x26324f);
+const HEMI_SKY_GREY = new THREE.Color(0xb4bcc6);
+const HAZE_GREY = new THREE.Color(0x8e98a2);
+const HAZE_NIGHT_GREY = new THREE.Color(0x0c0f16);
+const tmpC = new THREE.Color();
+const ambientC = new THREE.Color();
+const sunC = new THREE.Color();
+function updateLighting(dt) {
   const h = S.minutes / 60;
   const sm = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
   // The sun rises in the east at 6, peaks at noon (leaning south), and sets in the west at 18:30.
@@ -1770,16 +1836,23 @@ function updateLighting() {
   const day = sm(-0.08, 0.22, elev);
   const dusk = Math.max(0, 1 - Math.abs(elev - 0.04) / 0.22);
   const night = 1 - sm(-0.25, 0.02, elev);
+  const wx = weather.now;
+  const grey = wx.dark; // how much cloud stands between the town and the sun
+  const flash = wx.flash;
 
   sky.material.uniforms.sunPosition.value.copy(sunDir);
+  // Under cloud the sky is milkier.
+  sky.material.uniforms.turbidity.value = 3.2 + grey * 9;
+  sky.material.uniforms.rayleigh.value = 1.4 + grey * 1.5 + dusk * 0.8;
+  skyGain.value = 0.62 * (1 - grey * 0.45);
   sky.position.copy(camera.position);
   stars.position.copy(camera.position);
-  stars.material.opacity = night * 0.9;
+  stars.material.opacity = night * 0.9 * (1 - wx.cover * 0.95);
   moon.position.copy(camera.position).addScaledVector(sunDir, -1500);
-  moon.material.opacity = night;
+  moon.material.opacity = night * (1 - wx.cover * 0.85);
   moon.visible = night > 0.01;
 
-  // One directional light: the sun by day, a dim blue moon at night.
+  // One directional light: the sun by day, a dim blue moon at night. Cloud cover dims it.
   const t = player.inCar ? car.pos : player.pos;
   const useMoon = elev < -0.06;
   const dir = useMoon ? sunDir.clone().negate() : sunDir.clone();
@@ -1788,26 +1861,66 @@ function updateLighting() {
   sun.target.position.copy(t);
   if (useMoon) {
     sun.color.copy(MOON_BLUE);
-    sun.intensity = 1.6 * night;
+    sun.intensity = 1.6 * night * (1 - grey * 0.8);
   } else {
     sun.color.copy(SUN_WARM).lerp(SUN_WHITE, sm(0.05, 0.4, elev));
-    sun.intensity = 6.5 * sm(-0.1, 0.2, elev);
+    sun.intensity = 6.5 * sm(-0.1, 0.2, elev) * (1 - grey * 0.82);
   }
-  hemi.intensity = 0.7 + 0.1 * day;
-  scene.environmentIntensity = 0.3 + 0.35 * day;
-  scene.fog.color.copy(HAZE_NIGHT).lerp(HAZE_DAY, day).lerp(HAZE_DUSK, dusk * 0.55 * (1 - night));
+  // Soft shadows under cloud, crisp in sunshine.
+  sun.shadow.radius = 2.5 + grey * 6;
 
-  // Re-bake the sky into the environment map when the sun has moved noticeably.
-  if (Math.abs(S.minutes - envAt) > 12) {
+  // Sky light: blue by day, peach at dusk, deep blue at night, grey under cloud.
+  hemi.color.copy(HEMI_SKY_NIGHT).lerp(HEMI_SKY_DAY, day).lerp(HEMI_SKY_DUSK, dusk * 0.5 * (1 - night)).lerp(HEMI_SKY_GREY, grey * day * 0.7);
+  hemi.intensity = (0.62 + 0.23 * day) * (1 + grey * 0.35 * day) + flash * 2.5;
+  scene.environmentIntensity = (0.4 + 0.55 * day) * (1 - grey * 0.2) + flash * 0.8;
+
+  // Fog: the usual haze, thicker and greyer in bad weather.
+  tmpC.copy(HAZE_NIGHT).lerp(HAZE_DAY, day).lerp(HAZE_DUSK, dusk * 0.55 * (1 - night) * (1 - grey));
+  tmpC.lerp(day > 0.5 ? HAZE_GREY : HAZE_NIGHT_GREY.clone().lerp(HAZE_GREY, day * 2), Math.max(grey, wx.fog) * 0.85);
+  scene.fog.color.copy(tmpC);
+  skyFog.value = Math.max(wx.fog, grey * 0.6);
+  skyFogColor.value.copy(tmpC);
+  gtao.blendIntensity = 1 - wx.fog * 0.75;
+  scene.fog.near = THREE.MathUtils.lerp(110, 12, wx.fog);
+  scene.fog.far = THREE.MathUtils.lerp(420, 115, wx.fog);
+  renderer.toneMappingExposure = 0.5 * (1 + grey * 0.25 * day);
+
+  // Clouds, rain and the lake take their light from the same sky.
+  ambientC.copy(hemi.color).multiplyScalar(0.25 + 0.75 * day).multiplyScalar(0.55 + 0.45 * (1 - night));
+  ambientC.lerp(tmpC, 0.35);
+  sunC.copy(sun.color).multiplyScalar(useMoon ? 0.15 * night : sun.intensity / 6.5);
+  weather.light(useMoon ? sunDir.clone().negate() : sunDir, sunC, ambientC);
+  const L = world.lake.uniforms;
+  L.uSunDir.value.copy(useMoon ? sunDir.clone().negate() : sunDir);
+  L.uSunColor.value.copy(sunC).multiplyScalar(useMoon ? 0.6 : 1);
+  L.uAmbient.value.copy(ambientC).multiplyScalar(1.1);
+  L.uSkyHorizon.value.copy(tmpC);
+  L.uSkyZenith.value.copy(hemi.color).multiplyScalar(0.3 + 0.5 * day);
+  L.uChop.value = 0.6 + wx.wind * 0.45;
+  L.uRain.value = wx.rain;
+  world.wetness.value = wx.wet;
+  updateWind(dt, wx.wind);
+
+  // Re-bake the sky into the environment map when the sun or the clouds have moved noticeably.
+  if (Math.abs(S.minutes - envAt) > 12 || Math.abs(wx.cover - (updateLighting.envCover ?? -1)) > 0.08) {
     envAt = S.minutes;
+    updateLighting.envCover = wx.cover;
     refreshEnvironment();
   }
 
-  const dark = 1 - day;
+  // Lamps come on at dusk, and early on a dark, stormy day.
+  const dark = Math.max(1 - day, sm(0.5, 0.85, grey) * 0.75);
   nightAmt = night;
   for (const l of nightLights) l.intensity = dark * 60;
-  for (const m of world.lampMats) m.emissiveIntensity = dark * 2.5;
-  world.windowMat.emissiveIntensity = dark * 2;
+  world.updateNight(dark, h);
+  townLights.update(dt, camera.position, dark, h);
+  // Ben's headlights: on after dark, in the rain and in fog.
+  const lightsOn = player.inCar || drowning ? Math.max(dark, wx.rain > 0.2 ? 0.8 : 0, wx.fog > 0.5 ? 0.8 : 0) : 0;
+  for (const l of headlights) l.intensity = lightsOn * 70;
+  world.car.headMat.emissiveIntensity = 0.3 + lightsOn * 4;
+  const brake = player.inCar && car.braking ? 1 : 0;
+  world.car.tailMat.emissiveIntensity = 0.3 + lightsOn * 1.5 + brake * 4;
+  tailGlow.intensity = lightsOn * 2 + brake * 5;
 }
 
 function updateCamera(dt) {
@@ -1916,6 +2029,41 @@ function updatePrompt() {
   UI.setPrompt(current ? `[E] ${label}` : '');
 }
 
+// People far from the camera are not drawn (each one is dozens of meshes); the fog hides the cut.
+function cullCrowd() {
+  const c = camera.position;
+  const far = 90 * 90;
+  for (const n of world.npcs) {
+    const p = n.down ? n.down.com : n.h.group.position;
+    const d = (p.x - c.x) ** 2 + (p.z - c.z) ** 2;
+    n.h.group.visible = d < far;
+    // Shadows only from people close enough for them to show.
+    const castNear = d < 32 * 32;
+    if (n.castNear !== castNear) {
+      n.castNear = castNear;
+      n.h.group.traverse((o) => { if (o.isMesh) o.castShadow = castNear; });
+    }
+  }
+}
+
+// Ben stays at the wheel while he drives: the glass is see-through now.
+const seatAt = new THREE.Vector3();
+function seatDriver() {
+  if (!player.inCar) return;
+  const g = world.car.group;
+  g.updateMatrixWorld();
+  seatAt.set(-0.4, -0.44, 0.0).applyMatrix4(g.matrixWorld);
+  ben.group.visible = true;
+  ben.group.position.copy(seatAt);
+  ben.group.rotation.set(g.rotation.x, car.heading, g.rotation.z);
+  ben.legL.rotation.x = ben.legR.rotation.x = -1.45;
+  ben.kneeL.rotation.x = ben.kneeR.rotation.x = 1.35;
+  ben.armL.rotation.x = ben.armR.rotation.x = -1.0;
+  ben.elbowL.rotation.x = ben.elbowR.rotation.x = -0.7;
+  ben.armL.rotation.z = -0.15;
+  ben.armR.rotation.z = 0.15;
+}
+
 // ---------------- Loop ----------------
 const clock = new THREE.Clock();
 let hudT = 0;
@@ -1936,7 +2084,11 @@ function loop() {
   world.car.group.rotation.y = car.heading;
   world.setTV(G.footballOn());
   world.updateWater(performance.now() / 1000);
-  updateLighting();
+  weather.update(dt, S.dayCount * 1440 + S.minutes, camera.position, { inside: isInside });
+  updateLighting(dt);
+  cullCrowd();
+  world.cullTufts(camera.position);
+  seatDriver();
   // Menus and the pause screen need the cursor back; afterwards it is captured again.
   const needCursor = !started || S.over || UI.isBusy() || Pause.isPaused();
   if (needCursor) releaseMouse();
@@ -1959,6 +2111,8 @@ function loop() {
     Audio.setMower(player.carrying === 'mower' && !player.anim && !S.over, !!player.moving);
     Audio.setCar(player.inCar && !S.over && !drowning, car.speed);
     Audio.setAmbient({ night: nightAmt, inside: isInside, tv: G.footballOn() });
+    Audio.setRain(weather.now.rain, isInside);
+    UI.setWeather(weather.info);
     UI.updateHUD(S, G.hudInfo(player));
   }
   world.tickPC(clock.elapsedTime);
@@ -1972,6 +2126,8 @@ Pause.initPause({
   apply(st) {
     Audio.setVolumes({ master: st.master, music: st.music, sfx: st.effectsVolume, muted: st.muted });
     sun.castShadow = st.shadows;
+    world.lake.setReflections(st.effects);
+    world.tufts.visible = st.effects;
     document.getElementById('help').classList.toggle('hidden', !st.showHelp);
   },
   onPause() {

@@ -54,6 +54,13 @@ export function updateHUD(S, info) {
   $('objective').innerHTML = info.objectives.map((s) => `<div>${s}</div>`).join('');
 }
 
+/** The weather line under the clock. */
+export function setWeather(info) {
+  const el = $('weather');
+  const text = `${info.icon} ${info.label}`;
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
 // ---- Speech bubbles ----
 // Speakers are registered as functions returning a world position just above the head.
 const speakers = {};

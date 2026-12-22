@@ -37,6 +37,9 @@ A 3D life-sim built with [Three.js](https://threejs.org/). Ben is 39, works in I
 - **Mayhem:** pedestrians can be run over or shot (pistol, shotgun, RPG) and fly off as ragdolls. It costs Ben nothing and he finds it fun. They come back later.
 - **The edge of town:** mountains, woods and a lake surround the town. Ben won't go further; that would be too far from home. The lake drowns him.
 - **Endings:** the game over screen says what went wrong, offers a tip on what Ben could do better, and shows the run's stats.
+- **Weather:** clear, partly cloudy, overcast, rain, thunderstorms and fog roll through a few times a day. Rain soaks the streets until they shine and puddle, thunder rumbles after the lightning, and fog swallows the mountains.
+- **Light:** the sun and moon move across a sky with drifting clouds. After dark the street lamps, porch lights, shop fronts and the windows of every house come on, and people's lights go out at their own bedtimes. The sedan has working headlights and brake lights.
+- **The lake:** it reflects the shore, the mountains and the sky, ripples in the wind, glints in the sun, laps at the beach and rings with raindrops.
 - **Sound:** all sound effects and both music tracks (indoors and out in town) are synthesized in the browser.
 
 ## Running it locally
@@ -58,6 +61,11 @@ Then open the URL Vite prints (http://localhost:5173 by default). `npm run build
 - `src/world.js`: the town, the house interior, the edge of town, colliders and interaction spots
 - `src/models.js`: procedural models for Ben, other people, the sedan, weapons and props
 - `src/textures.js`: generated surface textures
+- `src/water.js`: the lake shader and its mirror reflection
+- `src/weather.js`: clouds, rain, fog, lightning and the weather schedule
+- `src/lights.js`: the town's night lights (a pool of real lights moved to the lamps nearest the camera)
+- `src/wind.js`: wind sway for trees, shrubs and grass
+- `src/batch.js`: merges static scenery into a few meshes so the town stays fast to draw
 - `src/audio.js`: synthesized sound effects and music
 - `src/ui.js`: HUD, popups, speech bubbles, menus and the end screen
 - `src/pause.js`: pause menu and settings

@@ -8,7 +8,7 @@ const DEFAULTS = {
   music: 0.4,
   effectsVolume: 1,
   muted: false,
-  effects: true, // ambient occlusion and bloom
+  effects: true, // ambient occlusion, bloom, lake reflections and grass tufts
   shadows: true,
   sensitivity: 1, // camera drag speed multiplier
   invertY: false,
@@ -102,7 +102,7 @@ function settingsView() {
     slider('Music', 'music', 0, 1, 0.05, percent),
     slider('Sound effects', 'effectsVolume', 0, 1, 0.05, percent),
     el('h3', 'set-head', 'Graphics'),
-    toggle('Lighting effects (turn off if the game runs slowly)', 'effects'),
+    toggle('Lighting effects, reflections and grass (turn off if the game runs slowly)', 'effects'),
     toggle('Shadows', 'shadows'),
     el('h3', 'set-head', 'Camera'),
     slider('Look sensitivity', 'sensitivity', 0.3, 2.5, 0.1, (v) => `${v.toFixed(1)}×`),
