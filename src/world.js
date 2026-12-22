@@ -578,6 +578,14 @@ export function buildWorld(scene) {
   shop({ cx: 114, cz: 25, w: 12, d: 10, h: 5, wallColor: 0xcbb294, accent: 0x5a3a22, text: 'COFFEE', fg: '#ffffff' });
   shop({ cx: 138, cz: 25, w: 14, d: 10, h: 5, wallColor: 0x4a4a68, accent: 0xb02c8f, text: 'ARCADE', fg: '#7ff0ff' });
 
+  // Front doors of the other shops; Ben can walk up or pull the sedan into the lot.
+  W.spots.pizza = new THREE.Vector3(-150, 0, 18.6);
+  W.spots.laundromat = new THREE.Vector3(-126, 0, 18.6);
+  W.spots.gym = new THREE.Vector3(-100, 0, 18.6);
+  W.spots.bank = new THREE.Vector3(90, 0, 18.6);
+  W.spots.coffee = new THREE.Vector3(114, 0, 18.6);
+  W.spots.arcade = new THREE.Vector3(138, 0, 18.6);
+
   // ---- Trees & street lamps ----
   const trees = [[-16, -6], [-20, 2], [-24, -18], [20, -18], [24, 1], [-46, -2], [-70, -24], [46, -2], [60, -24], [-30, 36], [4, 40], [30, 40], [-68, 34], [60, 40], [-5, -26], [12, -28]];
   for (const zz of [-30, 46]) {

@@ -44,7 +44,7 @@ const CONTROLS = [
   ['W A S D', 'Walk / drive'],
   ['Shift', 'Jog (ugh)'],
   ['Space', 'Jump (on foot) / brake (driving)'],
-  ['Drag mouse', 'Look around'],
+  ['Mouse', 'Look around (click the game to capture the mouse)'],
   ['Mouse wheel', 'Zoom'],
   ['E', 'Interact'],
   ['Esc', 'Pause / close a menu'],

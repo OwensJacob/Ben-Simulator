@@ -718,25 +718,48 @@ window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
 let camYaw = 0;
-let camPitch = 0.55;
-let camDist = 10;
+let camPitch = 0.3;
+let camDist = 6;
 let dragging = false;
-renderer.domElement.addEventListener('pointerdown', (e) => {
-  dragging = true;
-  renderer.domElement.setPointerCapture(e.pointerId);
-  if (e.button === 0 && started && !Pause.isPaused()) fire();
+const canvas = renderer.domElement;
+const locked = () => document.pointerLockElement === canvas;
+let letGo = false; // true when the game itself released the mouse (for a menu), rather than the player pressing Esc
+function grabMouse() {
+  if (locked() || !started || S.over) return;
+  try { Promise.resolve(canvas.requestPointerLock()).catch(() => {}); } catch { /* not allowed right now: the next click will do it */ }
+}
+function releaseMouse() {
+  if (!locked()) return;
+  letGo = true;
+  document.exitPointerLock();
+}
+document.addEventListener('pointerlockchange', () => {
+  // The browser takes Esc to free the mouse, so treat that as the pause key.
+  if (!locked() && !letGo && started && !S.over && !UI.isBusy() && !Pause.isPaused()) Pause.pause();
+  letGo = false;
 });
-renderer.domElement.addEventListener('pointerup', () => { dragging = false; });
-for (const type of ['pointercancel', 'lostpointercapture']) renderer.domElement.addEventListener(type, () => { dragging = false; });
-// No browser right-click menu: it steals the mouse mid-drag and leaves keys stuck down.
+canvas.addEventListener('pointerdown', (e) => {
+  if (!started || Pause.isPaused()) return;
+  if (!locked()) {
+    grabMouse();
+    dragging = true; // until the capture takes, a held drag still looks around
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+  }
+  if (e.button === 0) fire();
+});
+canvas.addEventListener('pointerup', () => { dragging = false; });
+for (const type of ['pointercancel', 'lostpointercapture']) canvas.addEventListener(type, () => { dragging = false; });
+// No browser right-click menu: it steals the mouse and leaves keys stuck down.
 window.addEventListener('contextmenu', (e) => e.preventDefault());
-renderer.domElement.addEventListener('pointermove', (e) => {
-  if (!dragging) return;
-  camYaw -= e.movementX * 0.006 * settings.sensitivity;
-  camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.005 * settings.sensitivity * (settings.invertY ? -1 : 1), 0.04, 1.5);
+document.addEventListener('mousemove', (e) => {
+  if (!locked() && !dragging) return;
+  if (UI.isBusy() || Pause.isPaused()) return;
+  const k = (locked() ? 0.0026 : 0.006) * settings.sensitivity;
+  camYaw -= e.movementX * k;
+  camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * k * 0.85 * (settings.invertY ? -1 : 1), -0.45, 1.5);
 });
 renderer.domElement.addEventListener('wheel', (e) => {
-  camDist = THREE.MathUtils.clamp(camDist + Math.sign(e.deltaY) * 1.2, 5, 24);
+  camDist = THREE.MathUtils.clamp(camDist + Math.sign(e.deltaY) * 0.9, 2.5, 24);
 }, { passive: true });
 
 window.addEventListener('resize', () => {
@@ -781,6 +804,9 @@ const angleLerp = (a, b, t) => {
 
 // ---------------- Updates ----------------
 let jogGrumbleCd = 0;
+/** A weapon is out and usable: Ben squares up to the crosshair. */
+const armed = () => !!player.weapon && !player.carrying && !player.anim && !(player.panic > 0);
+
 function updateOnFoot(dt) {
   if (player.anim) return player.anim.update(dt);
   const fwd = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
@@ -816,11 +842,12 @@ function updateOnFoot(dt) {
   if (moving) {
     dir.normalize();
     player.pos.addScaledVector(dir, speed * dt);
-    player.heading = angleLerp(player.heading, Math.atan2(dir.x, dir.z), Math.min(1, dt * 12));
+    if (!armed()) player.heading = angleLerp(player.heading, Math.atan2(dir.x, dir.z), Math.min(1, dt * 12));
     const before = Math.floor(player.walkT / Math.PI);
     player.walkT += dt * speed * (running ? 1.75 : 2.3); // longer strides at a run
     if (Math.floor(player.walkT / Math.PI) !== before) sfx.step();
   }
+  if (armed()) player.heading = angleLerp(player.heading, camYaw + Math.PI, Math.min(1, dt * 18));
   player.moving = moving;
   resolve(player.pos, 0.4);
   player.pos.y = THREE.MathUtils.lerp(player.pos.y, world.groundAt(player.pos.x, player.pos.z), Math.min(1, dt * 18)); // step up onto curbs
@@ -1202,23 +1229,34 @@ function cycleWeapon() {
 
 const aimDir = new THREE.Vector3();
 /** Where Ben is pointing, nudged onto the nearest pedestrian inside a forgiving cone. Returns that pedestrian, if any. */
+const aimPoint = new THREE.Vector3();
+/**
+ * Aim along the crosshair. Sets `aimDir` (flat) and `aimPoint` (what the crosshair is on),
+ * and returns the pedestrian nearest the line of sight within a forgiving cone, if any.
+ */
 function aim(range, cone) {
-  aimDir.set(Math.sin(player.heading), 0, Math.cos(player.heading));
+  const look = camera.getWorldDirection(new THREE.Vector3());
+  // Where the line of sight meets the ground, or a point far along it.
+  const groundT = look.y < -0.01 ? (camera.position.y - player.pos.y) / -look.y : Infinity;
+  aimPoint.copy(camera.position).addScaledVector(look, Math.min(groundT, 120));
+  const eye = camera.position;
   let best = null;
-  let bestD = range;
+  let bestAngle = cone;
   for (const n of world.npcs) {
     if (n.down && n.down.dead) continue;
-    const to = _v.copy(n.down ? n.down.com : n.h.group.position).sub(player.pos).setY(0);
-    const d = to.length();
-    if (d < 0.5 || d > bestD) continue;
-    if (to.divideScalar(d).dot(aimDir) < Math.cos(cone)) continue;
-    best = n;
-    bestD = d;
+    const at = n.down ? n.down.com : _v.copy(n.h.group.position).setY(n.h.group.position.y + 1);
+    if (at.distanceTo(player.pos) > range) continue;
+    const to = _off.copy(at).sub(eye);
+    const along = to.dot(look);
+    if (along < 1) continue; // behind the camera or between it and Ben
+    const angle = Math.acos(Math.min(1, along / to.length()));
+    if (angle < bestAngle) { best = n; bestAngle = angle; }
   }
-  if (best) {
-    aimDir.copy(best.down ? best.down.com : best.h.group.position).sub(player.pos).setY(0).normalize();
-    player.heading = Math.atan2(aimDir.x, aimDir.z);
-  }
+  if (best) aimPoint.copy(best.down ? best.down.com : best.h.group.position).setY((best.down ? best.down.com.y : best.h.group.position.y + 1));
+  aimDir.copy(aimPoint).sub(player.pos).setY(0);
+  if (aimDir.lengthSq() < 0.25) aimDir.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
+  aimDir.normalize();
+  player.heading = Math.atan2(aimDir.x, aimDir.z);
   return best;
 }
 
@@ -1232,7 +1270,7 @@ function fire() {
   fireCd = WEAPONS[kind].cooldown;
   recoil = 1;
   if (kind === 'pistol') {
-    const target = aim(45, 0.3);
+    const target = aim(60, 0.07);
     const from = muzzle();
     sfx.shot();
     for (let i = 0; i < 5; i++) spawn(from, aimDir.x * 4 + (Math.random() - 0.5) * 2, Math.random() * 2, aimDir.z * 4 + (Math.random() - 0.5) * 2, 0xffd060, 0.12, 0.05, 0);
@@ -1244,7 +1282,7 @@ function fire() {
       scored(8);
     }
   } else if (kind === 'shotgun') {
-    aim(16, 0.45);
+    aim(16, 0.2);
     const from = muzzle();
     sfx.shotgun();
     shake = 0.25;
@@ -1263,10 +1301,11 @@ function fire() {
       scored(8);
     }
   } else {
-    const target = aim(90, 0.25);
+    aim(110, 0.06);
     const from = muzzle().setY(player.pos.y + 1.55);
-    const dir = aimDir.clone();
-    if (target) dir.copy(target.h.group.position).setY(target.h.group.position.y + 1).sub(from).normalize();
+    const dir = aimPoint.clone().sub(from);
+    if (dir.length() < 3) dir.copy(aimDir); // crosshair on the ground at his feet: fire level instead
+    dir.normalize();
     const mesh = makeRocket();
     mesh.position.copy(from);
     mesh.lookAt(from.clone().add(dir));
@@ -1459,8 +1498,8 @@ function updateNPCs(dt) {
       setTimeout(() => { n.h.armR.rotation.x = 0; }, 900);
       G.addStat('anxiety', 25);
       sfx.gasp();
-      const line = pick(['Hi there!', 'Nice day, huh?', 'Oh, excuse me!', 'Hey!', 'Love your car!']);
-      if (!UI.say(n.anchor, line)) UI.toast(`Woman: "${line}"`, 'bad');
+      const hello = pick(['Hi there!', 'Nice day, huh?', 'Oh, excuse me!', 'Hey!', 'Love your car!']);
+      if (!UI.say(n.anchor, hello)) UI.toast(`Woman: "${hello}"`, 'bad');
       UI.toast(`Ben: "${line('womanNear')}"`);
     }
   }
@@ -1547,12 +1586,23 @@ function updateCamera(dt) {
   updateCamera.d = THREE.MathUtils.lerp(updateCamera.d ?? dist, dist, Math.min(1, dt * 4));
   const p = updateCamera.p;
   const d = updateCamera.d;
+  // On foot the camera sits over Ben's right shoulder, so the crosshair is clear of his head.
+  const side = player.inCar ? 0 : THREE.MathUtils.clamp((9 - d) / 5, 0, 1) * 0.65;
+  const tx = target.x + Math.cos(camYaw) * side;
+  const tz = target.z - Math.sin(camYaw) * side;
+  const ty = target.y + (player.inCar ? 1.2 : 1.55);
   camera.position.set(
-    target.x + Math.sin(camYaw) * Math.cos(p) * d,
-    target.y + 1.2 + Math.sin(p) * d,
-    target.z + Math.cos(camYaw) * Math.cos(p) * d,
+    tx + Math.sin(camYaw) * Math.cos(p) * d,
+    ty + Math.sin(p) * d,
+    tz + Math.cos(camYaw) * Math.cos(p) * d,
   );
-  camera.lookAt(target.x, target.y + 1.2, target.z);
+  camera.lookAt(tx, ty, tz);
+  // Looking up swings the camera low: keep it out of the ground by sliding it in toward Ben.
+  const floorY = world.groundAt(camera.position.x, camera.position.z) + 0.25;
+  if (camera.position.y < floorY) {
+    const k = (ty - floorY) / Math.max(0.001, ty - camera.position.y);
+    camera.position.set(tx + (camera.position.x - tx) * k, floorY, tz + (camera.position.z - tz) * k);
+  }
   const dbg = import.meta.env.DEV && window.__ben?.look; // debug close-ups: { pos: [x,y,z], at: [x,y,z] }
   if (dbg) { camera.position.set(...dbg.pos); camera.lookAt(...dbg.at); }
 }
@@ -1584,6 +1634,7 @@ function updatePrompt() {
 // ---------------- Loop ----------------
 const clock = new THREE.Clock();
 let hudT = 0;
+const crosshair = document.getElementById('crosshair');
 function loop() {
   requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -1599,6 +1650,12 @@ function loop() {
   world.car.group.rotation.y = car.heading;
   world.setTV(G.footballOn());
   updateLighting();
+  // Menus and the pause screen need the cursor back; afterwards it is captured again.
+  const needCursor = !started || S.over || UI.isBusy() || Pause.isPaused();
+  if (needCursor) releaseMouse();
+  else if (loop.hadCursor) grabMouse();
+  loop.hadCursor = needCursor;
+  crosshair.style.display = !needCursor && !player.inCar && armed() ? 'block' : 'none';
   updateCamera(dt);
   if (shake > 0) {
     camera.position.x += (Math.random() - 0.5) * shake * 0.6;
@@ -1634,6 +1691,7 @@ Pause.initPause({
     Audio.setPaused(true);
   },
   onResume() {
+    grabMouse();
     clock.getDelta();
     Audio.setPaused(false);
   },
@@ -1642,6 +1700,7 @@ document.getElementById('startBtn').onclick = () => {
   document.getElementById('title').classList.add('hidden');
   Audio.init();
   started = true;
+  grabMouse();
   clock.getDelta();
   G.assignChore();
   UI.toast('Sunday, 9 AM. Ben wakes up in his childhood bedroom. Football starts at 1.');

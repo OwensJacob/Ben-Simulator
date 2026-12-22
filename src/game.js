@@ -582,6 +582,91 @@ function gunMenu() {
   })));
 }
 
+// ---------------- The other shops ----------------
+/** Pay for something quick. `apply` runs after the time passes. */
+function spend(price, mins, apply, text) {
+  sfx.buy();
+  activity(mins, () => { S.money -= price; S.spent += price; apply(); }, text);
+}
+const item = (label, price, sub, mins, apply, text) => ({
+  label: `${label} — $${price.toFixed(2)}`, sub, disabled: S.money < price,
+  act: () => spend(price, mins, apply, text),
+});
+/** A woman behind the counter is a problem on foot; from the car it is only a window. */
+function counter(inCar, who) {
+  addStat('anxiety', inCar ? 6 : 30);
+  if (!inCar) UI.toast(`${who} "Hi there! What can I get you?"`, 'bad');
+  if (S.anxiety >= 100) { api.panic(); return false; }
+  return true;
+}
+
+function pizzaMenu(inCar) {
+  UI.menu("Sal's Pizza", inCar ? 'Curbside pickup. No conversation required.' : 'The guy at the counter does not look up. Ben respects that.', [
+    item('Slice of pepperoni', 3.5, 'Hunger +25', 10, () => { addStat('fullness', 25); addStat('fun', 4); }, 'A solid slice. Not Taco Bell, but Ben will allow it.'),
+    item('Whole pizza', 14, 'Hunger +75 · Fun +10 · leftovers for the fridge', 25, () => { addStat('fullness', 75); addStat('fun', 10); S.burritos += 2; }, 'Ben ate most of a pizza in the car and saved the rest for 2 AM.'),
+    item('Garlic knots', 5, 'Hunger +15 · Hygiene −', 10, () => { addStat('fullness', 15); addStat('hygiene', -8); addStat('fun', 6); }, 'Garlic knots. Ben will be tasting these until Thursday.'),
+  ]);
+}
+
+function laundromatMenu() {
+  UI.menu('Suds Laundromat', 'Rows of machines. No one talks here. It is perfect.', [
+    item('Wash what he is wearing', 4, '45 min · Hygiene +30', 45, () => { addStat('hygiene', 30); addStat('fun', -3); }, 'Ben sat in a plastic chair in a borrowed towel for 45 minutes. His clothes smell like a meadow.'),
+    item('Wash a load for Mom', 6, "60 min · Parents' Patience +8", 60, () => { addStat('patience', 8); addStat('fun', -5); addStat('stress', 3); }, 'Mom: "You did LAUNDRY? Voluntarily? Are you feeling alright?"'),
+  ]);
+}
+
+function gymMenu() {
+  UI.menu('Iron Gym', 'Everyone here is doing physical labor ON PURPOSE.', [
+    item('Day pass: lift weights', 10, "60 min · Energy −− · Parents' Patience +6", 60, () => {
+      addStat('energy', -30); addStat('hygiene', -25); addStat('stress', 10); addStat('fun', -10); addStat('patience', 6);
+    }, pick(['Ben lifted the bar. Just the bar. Dad says he is proud anyway.', 'Ben did four push-ups and lay on the mat for 50 minutes.', 'A woman asked if he was using the bench. Ben left the building.'])),
+    item('Sit in the sauna', 5, '30 min · Stress −20', 30, () => { addStat('stress', -20); addStat('hygiene', -6); }, 'Sweating without moving. Ben has found his sport.'),
+    item('Protein shake', 6, 'Hunger +20 · Energy +10', 5, () => { addStat('fullness', 20); addStat('energy', 10); }, 'It tastes like chalk and ambition.'),
+  ]);
+}
+
+function bankMenu(inCar) {
+  const today = S.bankDay === S.dayCount;
+  UI.menu('First Bank', inCar ? 'The drive-up ATM. Ben does not have to see a teller.' : 'The ATM in the lobby. Ben avoids the tellers.', [
+    {
+      label: 'Check his balance', sub: today ? 'Still the same number' : 'Stress −10', disabled: today,
+      act: () => { S.bankDay = S.dayCount; addStat('stress', -10); addStat('fun', 4); UI.toast(pick(['The number is still there. Ben breathes out.', 'Ben stares at his savings for a full minute. Beautiful.'])); },
+    },
+    {
+      label: 'Withdraw birthday savings — +$200', sub: S.savingsTaken ? 'Already spent. He thinks about it nightly.' : 'One time only · Stress ++', disabled: S.savingsTaken,
+      act: () => { S.savingsTaken = true; S.money += 200; addStat('stress', 18); sfx.buy(); UI.toast('Ben withdrew $200 he has been saving since he was 12. He feels physically ill.', 'bad'); },
+    },
+    {
+      label: 'Ask Dad for a loan (by text) — +$50', sub: S.loanDay === S.dayCount ? 'Dad already said "that is it for today"' : "Parents' Patience −6", disabled: S.loanDay === S.dayCount,
+      act: () => { S.loanDay = S.dayCount; S.money += 50; addStat('patience', -6); sfx.buy(); UI.toast("Dad: \"Fifty bucks. Don't tell your mother.\""); },
+    },
+  ]);
+}
+
+function coffeeMenu(inCar) {
+  if (!counter(inCar, 'Barista:')) return;
+  UI.menu(inCar ? 'Bean There (drive-up window)' : 'Bean There', inCar ? 'A hand passes things through a window. Tolerable.' : 'She is going to ask for his name. He has prepared: "Ben."', [
+    item('Large coffee', 4, 'Energy +30 · Bladder −', 5, () => { addStat('energy', 30); addStat('bladder', -12); }, 'Four dollars for bean water. It does work, though.'),
+    item('Energy-drink special', 6, 'Energy +50 · Stress + · Bladder −−', 5, () => { addStat('energy', 50); addStat('stress', 6); addStat('bladder', -18); }, 'Ben can hear colours.'),
+    item('Blueberry muffin', 3, 'Hunger +15 · Fun +3', 5, () => { addStat('fullness', 15); addStat('fun', 3); }, 'The cup says "Ken". Close enough.'),
+  ]);
+}
+
+function arcadeMenu() {
+  UI.menu('Pixel Palace', 'Dim lights, sticky carpet, no eye contact. Home away from home.', [
+    item('An hour of cabinets', 5, '60 min · Fun +35 · Stress −10', 60, () => { addStat('fun', 35); addStat('stress', -10); addStat('energy', -4); }, pick(['Ben put his initials on three machines: BEN, BEN and BEN.', 'A twelve-year-old beat Ben at a fighting game. He is not ready to talk about it.', 'High score. Nobody saw. Ben saw.'])),
+    {
+      label: 'Claw machine — $2.00', sub: 'Probably rigged', disabled: S.money < 2,
+      act: () => {
+        S.money -= 2; S.spent += 2; sfx.buy();
+        if (Math.random() < 0.25) { addStat('fun', 20); addStat('patience', 5); UI.toast('Ben won a stuffed bear! He gives it to Mom. She cries a little.'); }
+        else { addStat('stress', 4); UI.toast(pick(['The claw closed on nothing. Two dollars. Gone.', 'It HAD it. It dropped it on purpose.', 'Rigged. Ben will be writing a review.']), 'bad'); }
+      },
+    },
+    item('Racing game', 3, '20 min · Fun +14', 20, () => { addStat('fun', 14); }, 'Ben drove a virtual sedan at 200 mph. No pedestrians were harmed. Virtually.'),
+  ]);
+}
+
 function martMenu() {
   UI.toast('Ben uses self-checkout. Always. No humans.');
   UI.menu('Mega Mart', `Wallet: $${S.money.toFixed(2)}. Ben is already sweating about it.`, MART_ITEMS.map((it) => {
@@ -708,6 +793,18 @@ export function buildInteractables() {
     { pos: W.spots.mart, r: 2.4, when: 'foot', label: () => 'Shop at Mega Mart (reluctantly)', act: martMenu },
     { pos: W.spots.office, r: 2.4, when: 'foot', label: () => 'Enter TechCorp', act: officeMenu },
     { pos: W.spots.guns, r: 2.4, when: 'foot', label: () => "Shop at Big Al's Guns", act: gunMenu },
+    // The rest of town: walk up to the door, or pull the sedan into the lot.
+    ...[
+      ['pizza', "Get pizza at Sal's", 'Order pizza from the car', pizzaMenu],
+      ['laundromat', 'Use the laundromat', 'Park and use the laundromat', laundromatMenu],
+      ['gym', 'Go into Iron Gym (why)', 'Park and go into Iron Gym', gymMenu],
+      ['bank', 'Use the ATM at First Bank', 'Use the drive-up ATM', bankMenu],
+      ['coffee', 'Get coffee at Bean There', 'Order at the coffee window', coffeeMenu],
+      ['arcade', 'Go into Pixel Palace', 'Park and go into Pixel Palace', arcadeMenu],
+    ].flatMap(([key, onFoot, inCar, menu]) => [
+      { pos: W.spots[key], r: 2.6, when: 'foot', label: () => onFoot, act: () => menu(false) },
+      { pos: W.spots[key], r: 6, when: 'car', label: () => inCar, act: () => menu(true) },
+    ]),
   ];
 }
 
