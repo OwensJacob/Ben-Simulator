@@ -235,7 +235,7 @@ export function setMower(on, moving) {
 export function setCar(on, speed) {
   if (!ctx) return;
   const f = 44 + Math.abs(speed) * 5;
-  ramp(loops.car.out.gain, on ? 0.1 + Math.min(0.1, Math.abs(speed) * 0.006) : 0);
+  ramp(loops.car.out.gain, on ? 0.05 + Math.min(0.05, Math.abs(speed) * 0.003) : 0); // a quiet, well-kept sedan
   ramp(loops.car.a.frequency, f, 0.1);
   ramp(loops.car.b.frequency, f * 1.5, 0.1);
   ramp(loops.car.chug.frequency, f / 4, 0.1);
@@ -292,7 +292,9 @@ export const sfx = {
   door: () => { noise(0.12, { vol: 0.12, filter: 'lowpass', freq: 400 }); tone(90, 0.12, { vol: 0.15, delay: 0.02 }); },
   bump: () => { noise(0.25, { vol: 0.3, filter: 'lowpass', freq: 600 }); tone(70, 0.25, { vol: 0.3, slideTo: 40 }); },
   shower: (secs) => { noise(secs, { vol: 0.09, filter: 'highpass', freq: 2600, attack: 0.3 }); noise(secs, { vol: 0.05, filter: 'bandpass', freq: 900, q: 0.4, attack: 0.3 }); },
+  skid: (amount = 1) => { noise(0.22, { vol: 0.05 + 0.09 * amount, filter: 'bandpass', freq: 1500 + Math.random() * 500, q: 5, slideTo: 1100 }); },
   plop: () => tone(240, 0.12, { vol: 0.16, slideTo: 80 }),
+  splash: () => { noise(0.7, { vol: 0.5, filter: 'lowpass', freq: 2400, slideTo: 300 }); noise(0.25, { vol: 0.3, filter: 'highpass', freq: 3000 }); tone(180, 0.4, { vol: 0.25, slideTo: 50 }); },
   flush: () => { noise(1.8, { vol: 0.22, filter: 'lowpass', freq: 1600, slideTo: 180, attack: 0.05 }); tone(180, 1.2, { vol: 0.05, slideTo: 60, delay: 0.3 }); },
   key: () => noise(0.025, { vol: 0.07, filter: 'bandpass', freq: 2400 + Math.random() * 1200, q: 2 }),
   loot: () => [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.3, { type: 'triangle', vol: 0.08, delay: i * 0.07 })),

@@ -614,6 +614,24 @@ export function buildWorld(scene) {
     mountain(x + 20 + (rnd() - 0.5) * 20, -250 - rnd() * 40, 64 + rnd() * 30, 78 + rnd() * 50); // high peaks behind
   }
   for (const x of [-300, -180, -40, 110, 260]) mountain(x, 420 + rnd() * 50, 80 + rnd() * 30, 60 + rnd() * 40); // far shore of the lake
+  // East and west: a rock ridge rising straight out of the woods, with higher peaks behind it.
+  for (const side of [1, -1]) {
+    const edge = side > 0 ? 240 : -250;
+    for (let z = -150; z <= 210; z += 40) {
+      mountain(edge + side * (20 + rnd() * 20), z + (rnd() - 0.5) * 18, 42 + rnd() * 18, 44 + rnd() * 30);
+      mountain(edge + side * (95 + rnd() * 40), z + 18 + (rnd() - 0.5) * 18, 62 + rnd() * 28, 80 + rnd() * 50);
+    }
+    // Crags and boulders in among the trees, close enough to see from the road
+    for (let z = -98; z <= 104; z += 7 + rnd() * 7) {
+      const r = 3 + rnd() * 5;
+      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), rnd() < 0.5 ? rock : rockDark);
+      b.position.set((side > 0 ? 196 : -206) + side * rnd() * 16, r * 0.45, z);
+      b.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+      b.scale.y = 0.8 + rnd() * 0.9;
+      b.castShadow = true;
+      add(b);
+    }
+  }
   // Foothill boulders right at the north edge
   for (let x = -200; x <= 190; x += 9 + rnd() * 6) {
     const r = 2.5 + rnd() * 4;
@@ -630,11 +648,11 @@ export function buildWorld(scene) {
   const stand = (x0, x1, z0, z1, n) => {
     for (let i = 0; i < n; i++) pines.push([x0 + rnd() * (x1 - x0), z0 + rnd() * (z1 - z0), 0.8 + rnd() * 0.9]);
   };
-  stand(184, 300, -150, 190, 520); // east woods
-  stand(-310, -194, -150, 190, 520); // west woods
+  stand(184, 300, -150, 104, 520); // east woods, stopping at the shore
+  stand(-310, -194, -150, 104, 520); // west woods
   stand(-196, 186, -150, -112, 260); // pines climbing the foothills
   // A dense front row so the tree line reads as a wall
-  for (let z = -100; z <= 118; z += 3.2) { pines.push([183 + rnd() * 4, z + rnd() * 2, 1 + rnd() * 0.6]); pines.push([-193 - rnd() * 4, z + rnd() * 2, 1 + rnd() * 0.6]); }
+  for (let z = -100; z <= 104; z += 3.2) { pines.push([183 + rnd() * 4, z + rnd() * 2, 1 + rnd() * 0.6]); pines.push([-193 - rnd() * 4, z + rnd() * 2, 1 + rnd() * 0.6]); }
   const trunkGeo = new THREE.CylinderGeometry(0.18, 0.32, 3, 7).translate(0, 1.5, 0);
   const needleGeo = new THREE.ConeGeometry(2.1, 8.5, 8).translate(0, 6.6, 0);
   const trunks = new THREE.InstancedMesh(trunkGeo, pbr('bark', { color: 0x5c432c, repeat: [2, 2] }), pines.length);
@@ -665,7 +683,7 @@ export function buildWorld(scene) {
   add(water);
   W.water = water;
   // A little dock and some shore rocks
-  add(box(2.4, 0.2, 12, pbr('wood', { color: 0x8a6a45 }), 6, 0.5, 122));
+  slab(box(2.4, 0.2, 12, pbr('wood', { color: 0x8a6a45 }), 6, 0.5, 122)); // safe to stand on
   for (const [dx, dz] of [[-1, -5], [1, -5], [-1, 0], [1, 0], [-1, 5], [1, 5]]) add(cyl(0.14, 0.14, 1.6, mat(0x5c4630), 6 + dx, 0, 122 + dz, 8));
   for (let x = -180; x <= 170; x += 14 + rnd() * 16) {
     const r = 0.6 + rnd() * 1.3;

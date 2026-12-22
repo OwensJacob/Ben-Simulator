@@ -92,6 +92,21 @@
     .screen p { max-width: 560px; margin: 12px auto; font-size: 17px; opacity: 0.85; line-height: 1.5; }
     .screen button { margin-top: 18px; font: inherit; font-size: 20px; font-weight: 800; background: #ffd23c; color: #222; border: none; border-radius: 10px; padding: 14px 34px; cursor: pointer; }
     .screen button:hover { background: #ffe27a; }
+    #end { background: radial-gradient(circle at 50% 35%, rgba(120, 30, 40, 0.88), rgba(0, 0, 0, 0.96)); overflow-y: auto; padding: 20px; }
+    #end.win { background: radial-gradient(circle at 50% 35%, rgba(40, 110, 70, 0.88), rgba(0, 0, 0, 0.96)); }
+    #end > div { max-width: 640px; }
+    #endKicker { font-size: 15px; font-weight: 800; letter-spacing: 0.35em; text-transform: uppercase; opacity: 0.75; margin-bottom: 6px; }
+    #end h1 { font-size: clamp(44px, 8vw, 92px); }
+    .end-why, .end-advice { text-align: left; background: rgba(12, 14, 20, 0.7); border-radius: 12px; padding: 14px 18px; margin: 14px auto 0; border-left: 5px solid #ff5fa2; }
+    .end-advice { border-left-color: #ffd23c; }
+    #end.win .end-why { border-left-color: #6fe39a; }
+    .end-why b, .end-advice b { display: block; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.65; margin-bottom: 4px; }
+    .end-why p, .end-advice p { margin: 0; max-width: none; font-size: 17px; opacity: 0.95; }
+    .end-advice p { font-style: italic; }
+    #endStats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+    #endStats div { background: rgba(12, 14, 20, 0.55); border-radius: 10px; padding: 10px 6px; }
+    #endStats b { display: block; font-size: 22px; color: #ffd23c; }
+    #endStats span { font-size: 11px; opacity: 0.7; line-height: 1.3; display: block; }
     .controls { font-size: 13px !important; opacity: 0.6 !important; }
   </style>
 </head>
@@ -136,8 +151,11 @@
 
   <div id="end" class="screen hidden">
     <div>
+      <div id="endKicker"></div>
       <h1 id="endTitle"></h1>
-      <p id="endBody"></p>
+      <div class="end-why"><b>What happened</b><p id="endBody"></p></div>
+      <div class="end-advice"><b id="endAdviceLabel"></b><p id="endAdvice"></p></div>
+      <div id="endStats"></div>
       <button id="restartBtn">Be Ben Again</button>
     </div>
   </div>

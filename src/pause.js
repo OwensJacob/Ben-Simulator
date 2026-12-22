@@ -5,7 +5,7 @@ import { CONTROLS, keysHTML } from './keys.js';
 const KEY = 'benSimulatorSettings';
 const DEFAULTS = {
   master: 0.8, // 0..1
-  music: 1,
+  music: 0.4,
   effectsVolume: 1,
   muted: false,
   effects: true, // ambient occlusion and bloom

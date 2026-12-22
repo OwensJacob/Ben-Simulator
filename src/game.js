@@ -127,9 +127,9 @@ function minute(sleeping) {
     S.missedWork++;
     addStat('stress', 12);
     UI.toast(`Boss email: "Missed you today, Ben." (${S.missedWork}/3 strikes)`, 'bad');
-    if (S.missedWork >= 3) return gameOver('Fired.', 'Ben skipped one too many shifts at TechCorp. Mom found out from Linda at church. It was not a good dinner.');
+    if (S.missedWork >= 3) return gameOver('Fired.', 'Ben skipped three shifts at TechCorp. Mom found out from Linda at church. It was not a good dinner.', 'fired');
   }
-  if (S.patience <= 0) gameOver('Kicked out.', "Mom and Dad finally did it. Ben now lives in the blue sedan, which, to be fair, is close to Taco Bell.");
+  if (S.patience <= 0) gameOver('Kicked out.', "His parents' patience ran out. Ben now lives in the blue sedan, which, to be fair, is close to Taco Bell.", 'kicked');
 }
 
 function newDay() {
@@ -143,13 +143,54 @@ function newDay() {
   // Ben's clothes find their way back onto the floor overnight.
   if (api.player.carrying !== 'laundry') { api.world.laundry.visible = true; api.world.shelfClothes.visible = false; }
   if (S.daysTo40 <= 0) {
-    gameOver('Happy 40th Birthday, Ben!', `Ben made it to 40 without moving out, getting fired, or speaking to a woman. He did ${S.choresDone} chores and spent $${S.spent.toFixed(2)}, which still haunts him.`);
+    gameOver('Happy 40th Birthday, Ben!', `Ben made it to 40 without moving out, getting fired, or speaking to a woman. He did ${S.choresDone} chores and spent $${S.spent.toFixed(2)}, which still haunts him.`, 'win');
   }
 }
 
-function gameOver(title, body) {
+const ADVICE = {
+  fired: [
+    'Show up to work. It is four hours of telling people to restart their computers. Ben can do that in his sleep, and has.',
+    'TechCorp is two doors down from Taco Bell. Go on a weekday before 5, clock in, reward yourself with a Crunchwrap.',
+    'Three strikes and he is out. One shift a weekday keeps the boss emails away.',
+    'A job is like a raid: nobody enjoys it, but you still have to turn up or you get kicked from the guild.',
+  ],
+  kicked: [
+    'Do the chore Mom asks for before the deadline. The lawn does not mow itself, however hard Ben stares at it.',
+    'Flowers from Mega Mart are $12. Being homeless costs more. Do the maths, Ben.',
+    'Shower occasionally. Mom can smell him from the kitchen, and it is costing him patience.',
+    'Chores done without being asked earn extra patience. Yes, voluntarily. Yes, really.',
+    'Stop asking Dad for loans and start taking out the trash.',
+  ],
+  drowned: [
+    'Stay out of the lake. Ben cannot swim. Ben can barely bathe.',
+    'The dock is safe. The water is not. This was explained on the sand, by Ben, to Ben.',
+    'Water is for showers, and even those are optional. Turn around at the beach next time.',
+    'If the ground turns blue and shiny, that is not a road.',
+  ],
+  win: [
+    'Honestly? Nothing. This is peak Ben. Maybe say hello to Hana next year.',
+    'He could have spent less. He will tell you so himself, at length.',
+    'Forty years old, still in his childhood bedroom, zero regrets. Do it again, but faster.',
+  ],
+};
+
+/** End the game: what happened, and what Ben might try next time. `kind`: fired | kicked | drowned | win. */
+export function gameOver(title, why, kind = 'kicked') {
+  if (S.over) return;
   S.over = true;
-  UI.endScreen(title, body);
+  const days = S.dayCount;
+  UI.endScreen({
+    win: kind === 'win',
+    title,
+    why,
+    advice: pick(ADVICE[kind] ?? ADVICE.kicked),
+    stats: [
+      [`Day ${days}`, kind === 'win' ? 'made it' : `of 30 · ${S.daysTo40} to go`],
+      [String(S.choresDone), S.choresDone === 1 ? 'chore done' : 'chores done'],
+      [`$${S.spent.toFixed(2)}`, 'spent (he remembers every cent)'],
+      [String(S.hits ?? 0), (S.hits ?? 0) === 1 ? 'pedestrian flattened' : 'pedestrians flattened'],
+    ],
+  });
 }
 
 // ---------------- Chores ----------------

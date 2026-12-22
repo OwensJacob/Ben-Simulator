@@ -236,11 +236,26 @@ export function fade(mid) {
   }, 450);
 }
 
-export function endScreen(title, body) {
+export function endScreen({ win, title, why, advice, stats }) {
   closeMenu();
   sfx.gameOver();
   const el = $('end');
+  el.classList.toggle('win', !!win);
+  $('endKicker').textContent = win ? 'Ben made it' : 'Game over';
   $('endTitle').textContent = title;
-  $('endBody').textContent = body;
+  $('endBody').textContent = why;
+  $('endAdviceLabel').textContent = win ? 'What Ben could do better' : 'What Ben could do better';
+  $('endAdvice').textContent = advice;
+  const box = $('endStats');
+  box.textContent = '';
+  for (const [value, label] of stats) {
+    const cell = document.createElement('div');
+    const v = document.createElement('b');
+    v.textContent = value;
+    const l = document.createElement('span');
+    l.textContent = label;
+    cell.append(v, l);
+    box.append(cell);
+  }
   el.classList.remove('hidden');
 }

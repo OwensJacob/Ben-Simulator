@@ -333,7 +333,7 @@ function enterCar() {
   player.inCar = true;
   sfx.door();
   ben.group.visible = false;
-  if (!enterCar.shown) { enterCar.shown = true; UI.toast('Ben gets into the blue sedan. W/S to drive, A/D to steer, Space to brake, E to get out.'); }
+  if (!enterCar.shown) { enterCar.shown = true; UI.toast('Ben gets into the blue sedan. W/S to drive, A/D to steer, Space is the handbrake (hold it in a turn to drift), E to get out.'); }
   else if (Math.random() < 0.5) UI.toast(`Ben: "${line('carIn')}"`);
 }
 
@@ -686,7 +686,7 @@ function swoon() {
       [0xff3d7f, 0xff6fa5, 0xffa0c4][i % 3], 1.4 + Math.random() * 0.8, 0.09 + Math.random() * 0.06, -0.25, true);
   }
 }
-if (import.meta.env.DEV) window.__ben = { loop: () => loop(), S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
+if (import.meta.env.DEV) window.__ben = { loop: () => loop(), camera, S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
 
 // ---------------- Input ----------------
 const keys = {};
@@ -775,20 +775,97 @@ window.addEventListener('resize', () => {
 
 // ---------------- Collision ----------------
 // The town is ringed by mountains (north), woods (east and west) and a lake (south).
-const EDGE = { minX: -188, maxX: 178, minZ: -94, maxZ: 110 };
+const EDGE = { minX: -188, maxX: 178, minZ: -94, maxZ: 132 };
+const SHORE = 119.5; // the lake starts here; the south is not fenced off, it is just fatal
 const EDGE_LINES = {
   north: ['Mountains. That is a hard no.', 'I am not climbing that. I get winded on stairs.', 'Too far from home. And uphill.'],
   woods: ['The woods? There is no Wi-Fi in the woods.', 'Too far from home. There could be bears. Or joggers.', 'Nope. Mom said not to go past the trees.'],
-  south: ['I do not swim. I barely bathe.', 'Too far from home. Also wet.', 'The lake is nice. From here. On dry land.'],
+  south: ['I do not swim. I barely bathe.', 'I should not go in there. I never learned to swim.', 'The lake is nice. From here. On dry land.', 'Mom said the lake has a drop-off. I believe her.'],
 };
 let edgeCd = 0;
 /** Ben reached the edge of town: he turns back with an excuse. */
 function atEdge(p, dt) {
   edgeCd -= dt;
-  const side = p.z <= EDGE.minZ + 0.05 ? 'north' : p.z >= EDGE.maxZ - 0.05 ? 'south' : (p.x <= EDGE.minX + 0.05 || p.x >= EDGE.maxX - 0.05) ? 'woods' : null;
+  const side = p.z <= EDGE.minZ + 0.05 ? 'north' : p.z >= 108 ? 'south' : (p.x <= EDGE.minX + 0.05 || p.x >= EDGE.maxX - 0.05) ? 'woods' : null;
   if (!side || edgeCd > 0) return;
   edgeCd = 7;
   UI.toast(`Ben: "${pick(EDGE_LINES[side])}"`);
+}
+
+let drowning = null;
+/** Ben (or the sedan with Ben in it) went into the lake. He cannot swim. */
+function drownCheck(p, inCar) {
+  if (p.z < SHORE || S.over || drowning) return;
+  if (Math.abs(p.x - 6) < 1.3 && p.z < 128.2) return; // standing on the dock
+  drowning = { t: 0, inCar, bubbleCd: 0 };
+  UI.closeMenu();
+  sfx.splash();
+  splashAt(p, inCar ? 60 : 30, inCar ? 1.6 : 1);
+  if (inCar) {
+    world.car.group.rotation.order = 'YXZ'; // so the nose can dip whichever way it is facing
+    sfx.sputter();
+    UI.toast(`Ben: "${pick(['NO NO NO NO NO.', 'THIS IS NOT A ROAD.', 'IT IS PAID OFF. IT IS PAID OFF!', 'Dad is going to kill me. If the lake does not.'])}"`);
+  } else {
+    UI.toast(`Ben: "${pick(['I cannot swim! I CANNOT SWIM!', 'Cold. COLD. Regret.', 'Mom was right about the drop-off!', 'This is why I stay inside!'])}"`);
+  }
+}
+
+function splashAt(p, count, power) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const out = (1 + Math.random() * 3) * power;
+    spawn(_v.set(p.x + Math.cos(a) * power, 0.2, p.z + Math.sin(a) * power), Math.cos(a) * out, (3 + Math.random() * 5) * power, Math.sin(a) * out, i % 3 ? 0x9fd0ee : 0xffffff, 0.9 + Math.random() * 0.5, 0.08 + Math.random() * 0.1, 12);
+  }
+}
+
+/** The long, undignified trip to the bottom of the lake. */
+function updateDrown(dt) {
+  const d = drowning;
+  d.t += dt;
+  d.bubbleCd -= dt;
+  if (d.inCar) {
+    // The sedan ploughs on, slows, tips nose-down and goes under.
+    car.speed *= Math.exp(-2.2 * dt);
+    const drift = Math.max(Math.abs(car.speed), 1.2) * Math.sign(car.speed || 1);
+    car.pos.x += Math.sin(car.heading) * drift * dt;
+    car.pos.z += Math.cos(car.heading) * drift * dt;
+    car.pos.z = Math.max(car.pos.z, SHORE + 2.5); // it is not coming back out
+    const g = world.car.group;
+    const nose = Math.sign(car.speed || 1);
+    g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, nose * Math.min(0.5, Math.max(0, d.t - 0.6) * 0.14), Math.min(1, dt * 3));
+    g.rotation.z = Math.sin(d.t * 2.3) * 0.05 * Math.min(1, d.t);
+    // Floats for a moment, then goes down slowly enough to watch.
+    car.pos.y = -0.3 - Math.max(0, d.t - 1.2) ** 1.5 * 0.2 + Math.sin(d.t * 3) * 0.05 * Math.max(0, 1 - d.t / 3);
+    if (d.bubbleCd <= 0 && d.t < 7.6) {
+      d.bubbleCd = 0.07;
+      const sunk = car.pos.y < -1.7;
+      for (let i = 0; i < (sunk ? 2 : 4); i++) {
+        spawn(_v.set(car.pos.x + (Math.random() - 0.5) * 2.2, 0.12, car.pos.z + (Math.random() - 0.5) * 3.6), (Math.random() - 0.5) * 0.8, 0.8 + Math.random() * 1.6, (Math.random() - 0.5) * 0.8, i % 2 ? 0xffffff : 0xbfe2f5, 0.5 + Math.random() * 0.4, 0.07 + Math.random() * 0.09, 5);
+      }
+    }
+    if (d.t > 1.2 && !d.gulp) { d.gulp = true; sfx.splash(); splashAt(car.pos, 26, 1.1); }
+    if (d.t > 8) finishDrown(true);
+  } else {
+    // Ben thrashes, and then he does not.
+    const sink = Math.min(1, d.t / 2.6);
+    ben.group.position.set(player.pos.x, -sink * 1.95 + Math.sin(d.t * 9) * 0.05 * (1 - sink), player.pos.z);
+    ben.group.rotation.set(0, player.heading + Math.sin(d.t * 5) * 0.5, 0);
+    animateWalk(ben, d.t * 9, 1);
+    ben.armL.rotation.x = -2.7 + Math.sin(d.t * 14) * 0.5;
+    ben.armR.rotation.x = -2.7 + Math.cos(d.t * 14) * 0.5;
+    ben.elbowL.rotation.x = ben.elbowR.rotation.x = -0.4;
+    if (d.bubbleCd <= 0) {
+      d.bubbleCd = 0.08;
+      spawn(_v.set(player.pos.x + (Math.random() - 0.5) * 0.9, 0.12, player.pos.z + (Math.random() - 0.5) * 0.9), (Math.random() - 0.5) * 1.5, 1 + Math.random() * 2, (Math.random() - 0.5) * 1.5, 0xffffff, 0.5, 0.06 + Math.random() * 0.06, 6);
+    }
+    if (d.t > 3.4) finishDrown(false);
+  }
+}
+
+function finishDrown(inCar) {
+  G.gameOver('Drowned.', inCar
+    ? 'Ben drove the blue sedan into the lake. The sedan was paid off. Ben could not swim. Mom is keeping his room exactly as it was.'
+    : 'Ben walked into the lake. He never learned to swim; the pool had girls at it. Mom is keeping his room exactly as it was.', 'drowned');
 }
 
 function resolve(p, r) {
@@ -872,6 +949,7 @@ function updateOnFoot(dt) {
   player.moving = moving;
   resolve(player.pos, 0.4);
   atEdge(player.pos, dt);
+  drownCheck(player.pos, false);
   player.pos.y = THREE.MathUtils.lerp(player.pos.y, world.groundAt(player.pos.x, player.pos.z), Math.min(1, dt * 18)); // step up onto curbs
   animateWalk(ben, player.walkT, moving ? 1 : 0);
   if (player.run > 0.01) animateRun(ben, player.walkT, player.run, player.flail);
@@ -939,12 +1017,39 @@ function updateCar(dt) {
   if (throttle > 0) car.speed += (car.speed < 0 ? 22 : 11) * dt;
   else if (throttle < 0) car.speed -= (car.speed > 0 ? 22 : 8) * dt;
   else car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), 5 * dt);
-  if (keys.Space) car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), 30 * dt);
+  // Space is the handbrake. At speed it breaks the back end loose: the car keeps sliding the
+  // way it was going while the nose swings round, so it can be thrown through a corner.
+  const handbrake = !!keys.Space;
+  const drifting = handbrake && Math.abs(car.speed) > 4;
+  if (handbrake) car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), (drifting ? 4.5 : 30) * dt);
   car.speed = THREE.MathUtils.clamp(car.speed, -7, 24);
-  car.heading += steer * 1.9 * dt * THREE.MathUtils.clamp(car.speed / 7, -1, 1);
+  car.heading += steer * (drifting ? 2.5 : 1.9) * dt * THREE.MathUtils.clamp(car.speed / 7, -1, 1);
+  // `dir` is the way the car is actually travelling; grip pulls it round to where the nose points.
+  let slip = car.heading - (car.dir ?? car.heading);
+  slip = Math.atan2(Math.sin(slip), Math.cos(slip));
+  // Grip is low on the handbrake, but bites harder the further sideways the car gets, so it
+  // holds a slide instead of spinning right round.
+  car.dir = angleLerp(car.dir ?? car.heading, car.heading, Math.min(1, (drifting ? 1.1 + Math.abs(slip) * 2.6 : 6) * dt));
+  slip = car.heading - car.dir;
+  slip = Math.atan2(Math.sin(slip), Math.cos(slip));
+  const sliding = Math.abs(slip) > 0.14 && Math.abs(car.speed) > 4;
+  if (sliding) {
+    car.speed -= Math.sign(car.speed) * Math.abs(slip) * 2.2 * dt; // scrubbing speed off sideways
+    car.skidCd = (car.skidCd ?? 0) - dt;
+    if (car.skidCd <= 0) { car.skidCd = 0.16; sfx.skid(Math.min(1, Math.abs(slip))); }
+    // Tyre smoke from the rear wheels
+    for (const sideOff of [-0.8, 0.8]) {
+      if (Math.random() > 0.7) continue;
+      const wx = car.pos.x - Math.sin(car.heading) * 1.3 + Math.cos(car.heading) * sideOff;
+      const wz = car.pos.z - Math.cos(car.heading) * 1.3 - Math.sin(car.heading) * sideOff;
+      spawn(_v.set(wx, car.pos.y + 0.15, wz), (Math.random() - 0.5) * 1.2, 0.6 + Math.random() * 0.8, (Math.random() - 0.5) * 1.2, 0xd9d9d9, 0.7 + Math.random() * 0.5, 0.16 + Math.random() * 0.14, -0.6);
+    }
+  }
+  world.car.group.rotation.z = THREE.MathUtils.lerp(world.car.group.rotation.z, sliding ? -slip * 0.12 : 0, Math.min(1, dt * 6)); // body roll
 
   const fwd = new THREE.Vector3(Math.sin(car.heading), 0, Math.cos(car.heading));
-  car.pos.addScaledVector(fwd, car.speed * dt);
+  car.pos.x += Math.sin(car.dir) * car.speed * dt;
+  car.pos.z += Math.cos(car.dir) * car.speed * dt;
   // Two circles approximate the car body.
   let hit = false;
   for (const off of [1.3, -1.3]) {
@@ -964,10 +1069,12 @@ function updateCar(dt) {
       UI.toast(`Ben: "${line('crash')}"`, 'bad');
     }
     car.speed *= 0.3;
+    car.dir = car.heading;
   }
   for (const w of world.car.wheels) w.rotation.x += (car.speed * dt) / 0.38;
   world.car.wheels[0].rotation.y = world.car.wheels[1].rotation.y = steer * 0.4;
   atEdge(car.pos, dt);
+  drownCheck(car.pos, true);
   car.pos.y = THREE.MathUtils.lerp(car.pos.y, world.groundAt(car.pos.x, car.pos.z), Math.min(1, dt * 12));
   player.pos.copy(car.pos);
 }
@@ -1614,17 +1721,47 @@ function updateCamera(dt) {
   const side = player.inCar ? 0 : 0.65 - THREE.MathUtils.clamp((d - 4) / 20, 0, 1) * 0.3;
   const tx = target.x - Math.cos(camYaw) * side;
   const tz = target.z + Math.sin(camYaw) * side;
-  const ty = target.y + (player.inCar ? 1.2 : 1.55);
+  const ty = Math.max(target.y, 0) + (player.inCar ? 1.2 : 1.55); // stays at the surface while something sinks
   const lift = player.inCar ? 0 : Math.max(0, d - 4) * 0.2; // the camera rises as it pulls back
   camera.position.set(
     tx + Math.sin(camYaw) * Math.cos(p) * d,
     ty + Math.sin(p) * d + lift,
     tz + Math.cos(camYaw) * Math.cos(p) * d,
   );
-  // The raised camera looks at a point 30 m past Ben on his original line of sight, so the
-  // crosshair still lands where he is aiming instead of drifting up with the camera.
-  const ahead = 30 / Math.max(0.001, d);
-  camera.lookAt(tx + (tx - (camera.position.x)) * ahead, ty + (ty - (camera.position.y - lift)) * ahead, tz + (tz - camera.position.z) * ahead);
+  // The camera always looks at the spot Ben is aiming at: where his line of sight (from the
+  // shoulder, the same at every zoom) meets the ground, or a point far along it. Zooming moves
+  // the camera back, up and sideways, but that spot stays under the crosshair.
+  if (player.inCar) {
+    camera.lookAt(tx, ty, tz);
+  } else {
+    const fx = -Math.sin(camYaw) * Math.cos(p);
+    const fy = -Math.sin(p);
+    const fz = -Math.cos(camYaw) * Math.cos(p);
+    const sx = target.x - Math.cos(camYaw) * 0.65;
+    const sz = target.z + Math.sin(camYaw) * 0.65;
+    // How far along that line the thing he is aiming at is: the ground, a wall or a person,
+    // whichever comes first; 40 m when it is open air.
+    let reach = fy < -0.001 ? Math.min(40, (ty - target.y) / -fy) : 40;
+    for (const c of world.colliders) {
+      // Ray against the box's footprint (slab test), ignoring hits the line passes well above.
+      const t1x = (c.minX - sx) / fx, t2x = (c.maxX - sx) / fx;
+      const t1z = (c.minZ - sz) / fz, t2z = (c.maxZ - sz) / fz;
+      const near = Math.max(Math.min(t1x, t2x), Math.min(t1z, t2z));
+      const far = Math.min(Math.max(t1x, t2x), Math.max(t1z, t2z));
+      if (near > 1 && near < far && near < reach && ty + fy * near < 5) reach = near;
+    }
+    for (const n of world.npcs) {
+      const q = n.down ? n.down.com : n.h.group.position;
+      const ox = q.x - sx, oy = (n.down ? q.y : q.y + 1) - ty, oz = q.z - sz;
+      const along = ox * fx + oy * fy + oz * fz;
+      if (along < 1 || along > reach) continue;
+      if (Math.hypot(ox - fx * along, oy - fy * along, oz - fz * along) < 0.9) reach = along;
+    }
+    reach = Math.max(4, reach);
+    updateCamera.reach = THREE.MathUtils.lerp(updateCamera.reach ?? reach, reach, Math.min(1, dt * 8));
+    const r = updateCamera.reach;
+    camera.lookAt(sx + fx * r, ty + fy * r, sz + fz * r);
+  }
   // Looking up swings the camera low: keep it out of the ground by sliding it in toward Ben.
   const floorY = world.groundAt(camera.position.x, camera.position.z) + 0.25;
   if (camera.position.y < floorY) {
@@ -1638,7 +1775,7 @@ function updateCamera(dt) {
 
 function updatePrompt() {
   current = null;
-  if (UI.isBusy() || player.anim) { UI.setPrompt(''); return; }
+  if (UI.isBusy() || player.anim || drowning) { UI.setPrompt(''); return; }
   const mode = player.inCar ? 'car' : 'foot';
   const p = player.inCar ? car.pos : player.pos;
   let bestD = Infinity;
@@ -1669,7 +1806,8 @@ function loop() {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (started && !S.over && !UI.isBusy() && !Pause.isPaused()) {
     G.tick(dt);
-    if (player.inCar) updateCar(dt);
+    if (drowning) updateDrown(dt);
+    else if (player.inCar) updateCar(dt);
     else updateOnFoot(dt);
     updateNPCs(dt);
     updateWeapons(dt);
@@ -1697,8 +1835,9 @@ function loop() {
   hudT -= dt;
   if (hudT <= 0) {
     hudT = 0.15;
-    Audio.setMower(player.carrying === 'mower' && !player.anim, !!player.moving);
-    Audio.setCar(player.inCar, car.speed);
+    // Engines cut out when the game ends (the sedan does not idle at the bottom of the lake).
+    Audio.setMower(player.carrying === 'mower' && !player.anim && !S.over, !!player.moving);
+    Audio.setCar(player.inCar && !S.over && !drowning, car.speed);
     Audio.setAmbient({ night: nightAmt, inside: isInside, tv: G.footballOn() });
     UI.updateHUD(S, G.hudInfo(player));
   }

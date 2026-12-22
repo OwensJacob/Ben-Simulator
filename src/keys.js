@@ -43,7 +43,7 @@ export const CONTROLS = [
   ['W A S D', 'Move', 'Walk / drive'],
   ['mouse:move', 'Look', 'Look around (click the game to capture the mouse)'],
   ['Shift', 'Jog', 'Jog (ugh)'],
-  ['Space', 'Jump', 'Jump (on foot) / brake (driving)'],
+  ['Space', 'Jump', 'Jump (on foot) / handbrake and drift (driving)'],
   ['E', 'Interact', 'Interact'],
   ['Q', 'Weapon', 'Switch weapon / put it away'],
   ['mouse:left / F', 'Fire', 'Fire'],
