@@ -77,6 +77,7 @@ function limbPivot(x, y) {
 const HEAD_R = 0.185; // half-width of the head
 const HEAD_SY = 1.36; // height stretch
 const HEAD_SZ = 1.1;
+const HEAD_NARROW = 0.88;
 
 // Where the face sits in the reference photo (pixels), tuned by eye.
 const FACE = {
@@ -88,14 +89,16 @@ const FACE = {
   hairAt: [[300, 105], [240, 115], [370, 110]],
 };
 
-/** Planar front projection: head-space x,y -> photo UV. Back of the head gets plain skin. */
+/** Planar front projection: head-space x,y -> photo UV. */
 function projectFaceUV(geo) {
   const p = geo.attributes.position;
   const uv = new Float32Array(p.count * 2);
   for (let i = 0; i < p.count; i++) {
     if (p.getZ(i) < -0.012) {
-      uv[i * 2] = 0.01;
-      uv[i * 2 + 1] = 0.01;
+      // Behind the ears: plain skin from the edge of the picture, at the same height, so the
+      // shading on the jaw carries round without a seam.
+      uv[i * 2] = p.getX(i) < 0 ? 0.01 : 0.99;
+      uv[i * 2 + 1] = THREE.MathUtils.clamp(p.getY(i) / (2 * HEAD_R * HEAD_SY) + 0.5, 0.01, 0.99);
     } else {
       uv[i * 2] = THREE.MathUtils.clamp(p.getX(i) / (2 * HEAD_R) + 0.5, 0.01, 0.99);
       uv[i * 2 + 1] = THREE.MathUtils.clamp(p.getY(i) / (2 * HEAD_R * HEAD_SY) + 0.5, 0.01, 0.99);
@@ -153,6 +156,13 @@ function buildFaceTexture(img) {
   const ctx = c.getContext('2d');
   ctx.fillStyle = `rgb(${skin.map((v) => Math.round(v * 255)).join(',')})`;
   ctx.fillRect(0, 0, W, H);
+  // Stubble carries on round the jaw, past the edge of the photo.
+  const stubble = ctx.createLinearGradient(0, H * 0.56, 0, H * 0.82);
+  const dark = hair.map((v) => Math.round(v * 200)).join(',');
+  stubble.addColorStop(0, `rgba(${dark},0)`);
+  stubble.addColorStop(1, `rgba(${dark},0.3)`);
+  ctx.fillStyle = stubble;
+  ctx.fillRect(0, H * 0.56, W, H * 0.44);
   ctx.drawImage(face, 0, 0);
 
   const tex = new THREE.CanvasTexture(c);
@@ -161,42 +171,164 @@ function buildFaceTexture(img) {
   return { tex, skin, hair };
 }
 
+const smooth = THREE.MathUtils.smoothstep;
+
+/**
+ * Shapes a point on the head's base sphere into a skull: fuller cranium, narrower jaw, and
+ * (when `face` is set) the relief of a face. The features sit where the photo puts them, so
+ * the projected picture and the geometry agree: brow, eye sockets, nose, cheeks, lips, chin.
+ */
+function sculptHead(x, y0, z0, face = true) {
+  const y = y0 * HEAD_SY;
+  let z = z0 * HEAD_SZ;
+  const t = y / (HEAD_R * HEAD_SY);
+  x *= HEAD_NARROW; // a skull is deeper than it is wide
+  if (t < 0) {
+    // Cheeks stay wide, then the jaw tapers to the chin.
+    x *= 1 - 0.3 * Math.pow(-t, 2.2);
+    z *= 1 - 0.06 * Math.pow(-t, 1.6);
+  }
+  if (z > 0) z *= 0.93;
+  // Below the jaw at the front and below the skull base at the back, tuck in towards the neck.
+  const back = smooth(-z, -0.03, 0.09);
+  const base = -0.2 + 0.125 * back;
+  const tuck = smooth(base - y, 0, 0.05);
+  x *= 1 - 0.42 * tuck;
+  z *= 1 - (0.5 - 0.15 * back) * tuck;
+  if (face && z > 0) {
+    const ax = Math.abs(x);
+    const g = (cx, cy, rx, ry) => Math.exp(-(((ax - cx) / rx) ** 2) - ((y - cy) / ry) ** 2);
+    let dz = 0;
+    // Nose: a bridge that grows from the brow down to the tip, plus the tip and nostrils
+    const along = smooth(y, -0.078, -0.056) * (1 - smooth(y, 0.028, 0.055));
+    dz += Math.exp(-((x / 0.017) ** 2)) * (0.007 + 0.024 * THREE.MathUtils.clamp((0.04 - y) / 0.09, 0, 1)) * along;
+    dz += 0.013 * Math.exp(-((x / 0.023) ** 2) - ((y + 0.052) / 0.017) ** 2);
+    dz += 0.007 * g(0.021, -0.06, 0.012, 0.011);
+    // Brow ridge and eye sockets
+    dz += 0.009 * Math.exp(-(((y - 0.043) / 0.015) ** 2)) * (1 - smooth(ax, 0.08, 0.125));
+    dz -= 0.011 * g(0.063, 0.012, 0.028, 0.015);
+    // Cheeks, lips, chin
+    dz += 0.007 * g(0.08, -0.045, 0.04, 0.035);
+    dz += 0.009 * Math.exp(-((x / 0.045) ** 2) - ((y + 0.122) / 0.016) ** 2);
+    dz += 0.013 * Math.exp(-((x / 0.04) ** 2) - ((y + 0.195) / 0.03) ** 2);
+    z += dz * smooth(z, 0, 0.05);
+  }
+  return [x, y, z];
+}
+
+/** Height of the hairline at an angle round the head (0 = straight ahead, pi = the back). */
+const HAIRLINE = [[0, 0.172], [0.7, 0.168], [1.0, 0.09], [1.18, -0.02], [1.32, -0.02], [1.42, 0.045], [1.8, 0.045], [2.0, -0.06], [2.4, -0.13], [3.2, -0.13]];
+function hairlineAt(angle) {
+  const a = Math.abs(angle);
+  for (let i = 1; i < HAIRLINE.length; i++) {
+    if (a <= HAIRLINE[i][0]) {
+      const [a0, y0] = HAIRLINE[i - 1];
+      const [a1, y1] = HAIRLINE[i];
+      return y0 + (y1 - y0) * ((a - a0) / (a1 - a0));
+    }
+  }
+  return -0.13;
+}
+
+/** Short cropped hair: a cap that follows the skull and thins to nothing at the hairline. */
+function makeHairCap(hairMat) {
+  const geo = new THREE.SphereGeometry(HEAD_R, 128, 96);
+  const p = geo.attributes.position;
+  const above = new Float32Array(p.count);
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = sculptHead(p.getX(i), p.getY(i), p.getZ(i), false);
+    const angle = Math.atan2(x, z);
+    const fray = Math.sin(angle * 37) * 0.004 + Math.sin(angle * 91 + 1.3) * 0.003;
+    const d = y - hairlineAt(angle) - fray;
+    above[i] = d;
+    const tuft = Math.sin(x * 190 + y * 70) * Math.sin(z * 170 - y * 110) * 0.0025;
+    const lift = (0.003 + 0.012 * smooth(d, 0, 0.06)) + tuft * smooth(d, 0.01, 0.05);
+    const len = Math.hypot(x, y * 0.7, z) || 1;
+    p.setXYZ(i, x + (x / len) * lift, y + ((y * 0.7) / len) * lift, z + (z / len) * lift);
+  }
+  const src = geo.index.array;
+  const keep = [];
+  for (let i = 0; i < src.length; i += 3) {
+    if (above[src[i]] + above[src[i + 1]] + above[src[i + 2]] > 0) keep.push(src[i], src[i + 1], src[i + 2]);
+  }
+  geo.setIndex(keep);
+  geo.computeVertexNormals();
+
+  // Fine strands, as both colour variation and relief.
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#c9c9c9';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2600; i++) {
+    const v = 110 + Math.floor(Math.random() * 145);
+    ctx.strokeStyle = `rgb(${v},${v},${v})`;
+    ctx.lineWidth = 0.6 + Math.random() * 1.2;
+    const x = Math.random() * 256;
+    const y = Math.random() * 256;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (Math.random() - 0.5) * 7, y + 6 + Math.random() * 12);
+    ctx.stroke();
+  }
+  const strands = new THREE.CanvasTexture(c);
+  strands.wrapS = strands.wrapT = THREE.RepeatWrapping;
+  strands.repeat.set(7, 4);
+  strands.colorSpace = THREE.SRGBColorSpace;
+  hairMat.map = strands;
+  hairMat.bumpMap = strands;
+  hairMat.bumpScale = 1.4;
+  hairMat.roughness = 0.82;
+  hairMat.needsUpdate = true;
+  const cap = new THREE.Mesh(geo, hairMat);
+  cap.castShadow = true;
+  return cap;
+}
+
+/** An ear: outer rim, the hollow inside it, and a lobe. `side` is -1 or 1. */
+function makeEar(skinMat, side) {
+  const ear = new THREE.Group();
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.0095, 12, 28), skinMat);
+  rim.scale.set(0.82, 1.3, 1);
+  rim.rotation.y = Math.PI / 2;
+  ear.add(rim);
+  const back = new THREE.Mesh(new THREE.SphereGeometry(0.03, 20, 16), skinMat);
+  back.scale.set(0.28, 1.25, 0.8);
+  back.position.x = -side * 0.006;
+  ear.add(back);
+  const hollow = new THREE.Mesh(new THREE.SphereGeometry(0.014, 16, 12), new THREE.MeshStandardMaterial({ color: 0x6b3f33, roughness: 0.9 }));
+  hollow.scale.set(0.3, 1.1, 0.8);
+  hollow.position.set(side * 0.003, 0.002, 0.006);
+  ear.add(hollow);
+  const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.013, 16, 12), skinMat);
+  lobe.scale.set(0.6, 1, 0.9);
+  lobe.position.set(0, -0.04, 0.004);
+  ear.add(lobe);
+  ear.position.set(side * (HEAD_R * HEAD_NARROW + 0.002), -0.012, -0.012);
+  ear.rotation.y = side * 0.42; // flares out towards the back
+  ear.rotation.z = -side * 0.08;
+  ear.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+  return ear;
+}
+
 function makePhotoHead(skinMat, hairMat) {
   const head = new THREE.Group();
-  const faceMat = new THREE.MeshStandardMaterial({ color: skinMat.color.clone(), roughness: 0.75 });
+  const faceMat = new THREE.MeshStandardMaterial({ color: skinMat.color.clone(), roughness: 0.62 });
 
-  // Skull: a sphere sculpted into a head shape (narrow jaw, flatter face).
-  const geo = new THREE.SphereGeometry(HEAD_R, 96, 72);
+  const geo = new THREE.SphereGeometry(HEAD_R, 192, 144);
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
-    let x = p.getX(i);
-    const y = p.getY(i) * HEAD_SY;
-    let z = p.getZ(i) * HEAD_SZ;
-    const t = y / (HEAD_R * HEAD_SY);
-    if (t < 0) {
-      const k = Math.pow(-t, 1.7);
-      x *= 1 - 0.2 * k;
-      z *= 1 - 0.1 * k;
-    }
-    if (z > 0) z *= 0.95;
+    const [x, y, z] = sculptHead(p.getX(i), p.getY(i), p.getZ(i));
     p.setXYZ(i, x, y, z);
   }
+  geo.computeVertexNormals();
   projectFaceUV(geo);
   const skull = new THREE.Mesh(geo, faceMat);
   skull.castShadow = true;
   head.add(skull);
 
-  // Ears
-  for (const sx of [-1, 1]) {
-    head.add(ball(0.035, skinMat, sx * (HEAD_R - 0.004), -0.01, -0.01, 0.45, 1.15, 0.8));
-  }
-
-  // Hair: a lumpy shell shifted up and back, so it meets the photo's own hairline.
-  const hairShell = blob(HEAD_R * 1.05, hairMat, 0.022, 3.3);
-  hairShell.scale.set(1.03, HEAD_SY * 0.94, 1.09);
-  hairShell.position.set(0, 0.07, -0.04);
-  hairShell.receiveShadow = false;
-  head.add(hairShell);
+  head.add(makeEar(skinMat, -1), makeEar(skinMat, 1));
+  head.add(makeHairCap(hairMat));
 
   const img = new Image();
   img.onload = () => {
@@ -205,7 +337,8 @@ function makePhotoHead(skinMat, hairMat) {
     faceMat.color.set(0xffffff);
     faceMat.needsUpdate = true;
     skinMat.color.setRGB(skin[0], skin[1], skin[2], THREE.SRGBColorSpace);
-    hairMat.color.setRGB(hair[0], hair[1], hair[2], THREE.SRGBColorSpace);
+    // The strand texture darkens the hair, so the base colour is lifted to compensate.
+    hairMat.color.setRGB(Math.min(1, hair[0] * 1.35), Math.min(1, hair[1] * 1.35), Math.min(1, hair[2] * 1.35), THREE.SRGBColorSpace);
   };
   img.src = benFaceUrl;
   return head;
@@ -452,14 +585,14 @@ export function makeHumanoid(o = {}) {
   const AR = mkArm(1);
   g.add(AL.shoulder, AR.shoulder);
 
-  g.add(cyl(0.05, 0.056, 0.12, skin, 0, 1.59, 0)); // neck
+  g.add(cyl(o.photoHead ? 0.062 : 0.05, o.photoHead ? 0.072 : 0.056, 0.13, skin, 0, 1.588, o.photoHead ? -0.004 : 0)); // neck
 
   // Heads are modeled large and scaled down to a believable size.
-  const HEAD_SCALE = 0.66;
+  const HEAD_SCALE = o.photoHead ? 0.6 : 0.66;
   let head;
   if (o.photoHead) {
     head = makePhotoHead(skin, hair);
-    head.position.set(0, 1.6 + HEAD_R * HEAD_SY * HEAD_SCALE * 0.92, 0.012);
+    head.position.set(0, 1.607 + HEAD_R * HEAD_SY * HEAD_SCALE * 0.92, 0.012);
   } else {
     head = makeSimpleHead(o, skin, hair);
     head.position.set(0, 1.6 + 0.226 * HEAD_SCALE * 0.92, 0.005);

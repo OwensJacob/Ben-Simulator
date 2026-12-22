@@ -686,7 +686,7 @@ function swoon() {
       [0xff3d7f, 0xff6fa5, 0xffa0c4][i % 3], 1.4 + Math.random() * 0.8, 0.09 + Math.random() * 0.06, -0.25, true);
   }
 }
-if (import.meta.env.DEV) window.__ben = { loop: () => loop(), camera, S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
+if (import.meta.env.DEV) window.__ben = { loop: () => loop(), camera, PROPS, playWoW, S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
 
 // ---------------- Input ----------------
 const keys = {};

@@ -1,46 +1,64 @@
 # Ben Simulator
 
-A 3D browser life-sim built with [Three.js](https://threejs.org/).
+[![Ben at his gaming PC, raising a beer, next to the Ben Simulator title](public/cover.jpg)](https://owensjacob.github.io/Ben-Simulator/)
 
-Ben is 39. He works in IT, drives a blue sedan, and lives with his parents. He loves computers, football, beer and Taco Bell. He hates spending money, physical labor, and — above all — talking to women.
+**[▶ Play it in your browser](https://owensjacob.github.io/Ben-Simulator/)**
 
-**Goal:** survive 30 days until Ben's 40th birthday without getting fired (3 missed workdays) or kicked out (Parents' Patience hits zero).
+A 3D life-sim built with [Three.js](https://threejs.org/). Ben is 39, works in IT, drives a blue sedan and lives with his parents. He loves computers, football, beer and Taco Bell. He hates spending money and physical labor, and he is afraid of women.
 
-## Running it
-
-```powershell
-npm install
-npm run dev
-```
-
-Then open the URL Vite prints (http://localhost:5173 by default). `npm run build` makes a static build in `dist/`.
+**Goal:** survive until Ben's 40th birthday (30 days) without getting fired or kicked out. Also, stay out of the lake.
 
 ## Controls
 
-| Key | Action |
+| Input | Action |
 | --- | --- |
-| WASD / arrows | Walk (camera-relative) or drive |
+| W A S D | Walk / drive |
+| Mouse | Look around (click the game to capture the mouse) |
+| Mouse wheel | Zoom in and out |
 | Shift | Jog (Ben complains) |
-| Mouse drag / wheel | Orbit / zoom the camera |
+| Space | Jump on foot; handbrake and drift in the car |
 | E | Interact, get in and out of the car |
-| Space | Brake (in the car) |
-| Esc | Close a menu |
+| Q | Switch weapon / put it away |
+| Left click or F | Fire |
+| M | Mute |
+| Esc | Pause menu (settings, controls, restart) |
 
 ## What's in it
 
-- **Needs:** Hunger, Energy, Fun, Stress, Parents' Patience, plus Woman Anxiety that only shows up when it's needed.
-- **The house:** gaming PC, the couch and TV (football is on Sunday 1–8 PM and Monday and Thursday 8–11 PM), the fridge (beer, leftovers, frozen burritos), Ben's bed, Mom and Dad.
-- **Chores:** Mom hands out a chore at 8 AM (mow the lawn or take out the trash), due at 6 PM. Physical labor drains energy, raises stress and makes Ben grumble.
-- **Work:** TechCorp IT, weekdays 8 AM–5 PM, $31/hr.
-- **Taco Bell:** the counter (a woman takes your order, which is terrifying) or the drive-thru (a voice in a speaker, which is manageable). Taco Bell doesn't count as spending money.
-- **Mega Mart:** upgrades and supplies, but every purchase sends Ben into an argument with himself and costs him stress.
-- **Women** walk the sidewalks. Being near them raises anxiety; if it maxes out, Ben panics and power-walks away.
-- **Beer:** fun and less stress, but Ben won't drive for 2 hours after one.
+- **Needs:** Hunger, Bladder, Hygiene, Energy, Fun, Stress and Parents' Patience, plus Woman Anxiety, which rises whenever a woman is nearby.
+- **Home:** Ben's bedroom with his gaming PC (including an 8-hour WoW session), the couch and TV for football, the fridge, a bathroom with a shower and toilet, laundry to put away, and Mom and Dad.
+- **Chores:** Mom hands out a chore each morning, such as mowing the lawn or taking out the trash. Doing them keeps Ben housed. He grumbles throughout.
+- **Work:** TechCorp IT on weekdays. Miss three shifts and Ben is fired.
+- **The town:** a grid of streets with Taco Bell (counter or drive-thru), Mega Mart, a pizza place, a laundromat, a gym, a bank, a coffee shop, an arcade and a gun store. Every shop works on foot or from the car.
+- **The blue sedan:** drive it anywhere in town, drift it round corners with the handbrake, and do not drive it into the lake.
+- **The neighbors:** Hana and Yuki, who Ben is secretly in love with. They are the only women who don't make him anxious.
+- **Mayhem:** pedestrians can be run over or shot (pistol, shotgun, RPG) and fly off as ragdolls. It costs Ben nothing and he finds it fun. They come back later.
+- **The edge of town:** mountains, woods and a lake surround the town. Ben won't go further; that would be too far from home. The lake drowns him.
+- **Endings:** the game over screen says what went wrong, offers a tip on what Ben could do better, and shows the run's stats.
+- **Sound:** all sound effects and both music tracks (indoors and out in town) are synthesized in the browser.
+
+## Running it locally
+
+```powershell
+npm install
+```
+
+```powershell
+npm run dev
+```
+
+Then open the URL Vite prints (http://localhost:5173 by default). `npm run build` makes a static build in `dist/`. Pushing to `main` builds and deploys the game to GitHub Pages.
 
 ## Code layout
 
-- `src/main.js` — renderer, input, player and car movement, camera, NPCs, main loop
-- `src/game.js` — game state, time, needs, chores, work, shops and every interaction
-- `src/world.js` — builds the town, house interior, colliders and interaction spots
-- `src/models.js` — low-poly builders for Ben, NPCs, the sedan and props
-- `src/ui.js` — HUD, toasts, menus and fades
+- `src/main.js`: renderer, input, camera, player and car movement, NPCs, weapons, main loop
+- `src/game.js`: game state, time, needs, chores, work, shops and every menu
+- `src/world.js`: the town, the house interior, the edge of town, colliders and interaction spots
+- `src/models.js`: procedural models for Ben, other people, the sedan, weapons and props
+- `src/textures.js`: generated surface textures
+- `src/audio.js`: synthesized sound effects and music
+- `src/ui.js`: HUD, popups, speech bubbles, menus and the end screen
+- `src/pause.js`: pause menu and settings
+- `src/keys.js`: key pictures and the controls list
+- `src/lines.js`: Ben's voice lines
+- `public/cover.jpg`: cover art, also used for link previews
