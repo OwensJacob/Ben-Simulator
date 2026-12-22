@@ -482,6 +482,10 @@ export const sfx = {
   yelp: () => { tone(500, 0.35, { type: 'sawtooth', vol: 0.07, slideTo: 1300 }); tone(1300, 0.4, { type: 'sawtooth', vol: 0.05, slideTo: 700, delay: 0.33 }); },
   thud: () => { noise(0.18, { vol: 0.28, filter: 'lowpass', freq: 350 }); tone(90, 0.2, { vol: 0.25, slideTo: 45 }); },
   jump: () => { tone(220, 0.22, { vol: 0.09, slideTo: 520 }); noise(0.15, { vol: 0.05, filter: 'bandpass', freq: 900, slideTo: 2200 }); },
+  // A car horn: two detuned square notes, a little nasal.
+  honk: (vol = 1) => { for (const f of [392, 494]) tone(f, 0.38, { type: 'square', vol: 0.035 * vol, attack: 0.01 }); },
+  // A bullet punching sheet metal.
+  clank: () => { tone(1900 + Math.random() * 900, 0.09, { type: 'triangle', vol: 0.09, slideTo: 900 }); noise(0.06, { vol: 0.12, filter: 'highpass', freq: 3000 }); },
   shot: () => { noise(0.16, { vol: 0.4, filter: 'bandpass', freq: 1800, q: 0.6, slideTo: 300 }); tone(160, 0.12, { vol: 0.3, slideTo: 50 }); },
   shotgun: () => { noise(0.32, { vol: 0.55, filter: 'lowpass', freq: 2600, slideTo: 200 }); tone(110, 0.22, { vol: 0.4, slideTo: 38 }); },
   whoosh: () => { noise(0.9, { vol: 0.3, filter: 'bandpass', freq: 500, q: 0.7, slideTo: 2600, attack: 0.03 }); tone(90, 0.3, { vol: 0.25, slideTo: 40 }); },

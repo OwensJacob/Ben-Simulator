@@ -35,6 +35,7 @@ A 3D life-sim built with [Three.js](https://threejs.org/). Ben is 39, works in I
 - **Odd jobs:** Hana and Yuki each have three paid jobs a day, from fixing the Wi-Fi to cleaning the gutters.
 - **The hole:** grab the shovel behind the house and dig up the back yard, cell by cell, down to 8 m. Ben loves it, more so with a beer in him, and there are treasures in the dirt.
 - **Mayhem:** pedestrians can be run over or shot (pistol, shotgun, RPG) and fly off as ragdolls. It costs Ben nothing and he finds it fun. They come back later.
+- **Traffic:** other drivers circle the town, turning at junctions, stopping for Ben and honking at him, and pulling round anything stalled in the road. Shoot a car and it smokes, then catches fire, then blows up; an RPG does it in one. Explosions set off cars nearby, and the burnt-out wrecks are towed away once nobody is looking.
 - **The edge of town:** mountains, woods and a lake surround the town. Ben won't go further; that would be too far from home. The lake drowns him.
 - **Endings:** the game over screen says what went wrong, offers a tip on what Ben could do better, and shows the run's stats.
 - **Weather:** clear, partly cloudy, overcast, rain, thunderstorms and fog roll through a few times a day. Rain soaks the streets until they shine and puddle, thunder rumbles after the lightning, and fog swallows the mountains.
@@ -63,6 +64,7 @@ Then open the URL Vite prints (http://localhost:5173 by default). `npm run build
 - `src/textures.js`: generated surface textures
 - `src/water.js`: the lake shader and its mirror reflection
 - `src/weather.js`: clouds, rain, fog, lightning and the weather schedule
+- `src/traffic.js`: traffic cars, their driving, damage, fire, smoke and explosions
 - `src/lights.js`: the town's night lights (a pool of real lights moved to the lamps nearest the camera)
 - `src/wind.js`: wind sway for trees, shrubs and grass
 - `src/batch.js`: merges static scenery into a few meshes so the town stays fast to draw

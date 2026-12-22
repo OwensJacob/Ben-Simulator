@@ -71,6 +71,9 @@ function wettable(m, puddles = 1) {
 }
 
 export const HOUSE = { minX: -10, maxX: 10, minZ: -20, maxZ: -6 };
+// The town is a grid: three east-west streets (z = GZ) crossed by four north-south avenues
+// (x = GX). Ben's street is the middle one (z = 10).
+export const ROADS = { GX: [-170, -78, 68, 160], GZ: [-70, 10, 90], WIDTH: 8 };
 
 function canvasTexture(draw, w = 1024, h = 256) {
   const c = document.createElement('canvas');
@@ -449,11 +452,7 @@ export function buildWorld(scene) {
 
   const asphalt = wettable(pbr('asphalt'));
   const concrete = wettable(pbr('concrete'), 0.35);
-  // The town is a grid: three east-west streets crossed by four north-south avenues.
-  // Ben's street is the middle one (z = 10).
-  const GX = [-170, -78, 68, 160];
-  const GZ = [-70, 10, 90];
-  const ROAD = 8;
+  const { GX, GZ, WIDTH: ROAD } = ROADS;
   const dashes = [];
   for (const z of GZ) {
     slab(box(GX[3] - GX[0] + ROAD, 0.04, ROAD, asphalt, (GX[0] + GX[3]) / 2, 0.02, z));

@@ -7,6 +7,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { makeWeather } from './weather.js';
+import { makeTraffic } from './traffic.js';
 import { makeTownLights } from './lights.js';
 import { updateWind } from './wind.js';
 import { buildWorld, HOUSE } from './world.js';
@@ -193,6 +194,24 @@ const player = {
   panicDir: new THREE.Vector3(),
 };
 const car = { pos: new THREE.Vector3(15, 0, 0.5), heading: 0, speed: 0, bumpCd: 0 };
+
+// Traffic: other drivers going about their day, until Ben starts shooting.
+const traffic = makeTraffic(scene, world, {
+  explode: (at) => explode(at),
+  honk: (at) => {
+    const d = at.distanceTo(player.pos);
+    if (d < 45) sfx.honk(1 - d / 50);
+  },
+  clank: () => sfx.clank(),
+  destroyed: () => {
+    scored(10);
+    S.carsWrecked = (S.carsWrecked ?? 0) + 1;
+    if (Math.random() < 0.4) UI.toast(`Ben: "${pick(['That one had it coming.', 'Insurance will cover it. Probably.', 'Car go boom.', 'Should have used their indicator.', 'That is what you get for tailgating.', 'Honk at me NOW.'])}"`);
+  },
+});
+world.lake.hideInMirror.push(...traffic.mirrorHidden);
+if (import.meta.env.DEV) window.__traffic = traffic;
+let trafficDark = 0;
 
 // Jumping (Space, on foot). Ben is not built for it.
 const JUMP_SPEED = 5.2;
@@ -1115,6 +1134,7 @@ function updateOnFoot(dt) {
   player.moving = moving;
   resolve(player.pos, 0.4);
   aroundCar(player.pos, 0.4);
+  traffic.pushOut(player.pos, 0.4);
   atEdge(player.pos, dt);
   drownCheck(player.pos, false);
   player.pos.y = THREE.MathUtils.lerp(player.pos.y, world.groundAt(player.pos.x, player.pos.z), Math.min(1, dt * 18)); // step up onto curbs
@@ -1535,6 +1555,7 @@ function cycleWeapon() {
 const aimDir = new THREE.Vector3();
 /** Where Ben is pointing, nudged onto the nearest pedestrian inside a forgiving cone. Returns that pedestrian, if any. */
 const aimPoint = new THREE.Vector3();
+let aimCar = null; // { car, point, t } when the crosshair is on a car
 /**
  * Aim along the crosshair. Sets `aimDir` (flat) and `aimPoint` (what the crosshair is on),
  * and returns the pedestrian nearest the line of sight within a forgiving cone, if any.
@@ -1545,6 +1566,10 @@ function aim(range, cone) {
   const groundT = look.y < -0.01 ? (camera.position.y - player.pos.y) / -look.y : Infinity;
   aimPoint.copy(camera.position).addScaledVector(look, Math.min(groundT, 120));
   const eye = camera.position;
+  // A car in the line of sight (and in range) stops the crosshair.
+  const carHit = traffic.raycast(camera.position, look, Math.min(groundT, 120));
+  aimCar = carHit && carHit.point.distanceTo(player.pos) < range ? carHit : null;
+  if (aimCar) aimPoint.copy(aimCar.point);
   let best = null;
   let bestAngle = cone;
   for (const n of world.npcs) {
@@ -1557,6 +1582,8 @@ function aim(range, cone) {
     const angle = Math.acos(Math.min(1, along / to.length()));
     if (angle < bestAngle) { best = n; bestAngle = angle; }
   }
+  if (best && aimCar && aimCar.t < _off.copy(best.down ? best.down.com : best.h.group.position).sub(eye).length() - 1) best = null; // the car is in the way
+  if (best) aimCar = null;
   if (best) aimPoint.copy(best.down ? best.down.com : best.h.group.position).setY((best.down ? best.down.com.y : best.h.group.position.y + 1));
   aimDir.copy(aimPoint).sub(player.pos).setY(0);
   if (aimDir.lengthSq() < 0.25) aimDir.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
@@ -1579,12 +1606,14 @@ function fire() {
     const from = muzzle();
     sfx.shot();
     for (let i = 0; i < 5; i++) spawn(from, aimDir.x * 4 + (Math.random() - 0.5) * 2, Math.random() * 2, aimDir.z * 4 + (Math.random() - 0.5) * 2, 0xffd060, 0.12, 0.05, 0);
-    const reach = target ? target.h.group.position.distanceTo(player.pos) : 30;
+    const reach = target ? target.h.group.position.distanceTo(player.pos) : aimCar ? aimCar.point.distanceTo(from) : 30;
     for (let dd = 1.5; dd < reach; dd += 2.2) spawn(from.clone().addScaledVector(aimDir, dd), 0, 0, 0, 0xfff0b0, 0.1, 0.035, 0); // tracer
     if (target) {
       launch(target, new THREE.Vector3(aimDir.x * 6, 4.2, aimDir.z * 6), new THREE.Vector3(aimDir.z, 0, -aimDir.x).multiplyScalar(5), true);
       sfx.yelp();
       scored(8);
+    } else if (aimCar) {
+      traffic.shoot(aimCar.car, aimCar.point, 14);
     }
   } else if (kind === 'shotgun') {
     aim(16, 0.2);
@@ -1604,6 +1633,13 @@ function fire() {
       const power = 13 * (1 - d / 22);
       launch(n, new THREE.Vector3(to.x * power, 5 + power * 0.25, to.z * power), new THREE.Vector3(to.z, 0, -to.x).multiplyScalar(7), true);
       scored(8);
+    }
+    // Buckshot into cars: a big dent up close, a scratch at range.
+    for (const c of traffic.cars) {
+      const to = _v.copy(c.pos).sub(player.pos).setY(0);
+      const d = to.length();
+      if (d > 18 || d < 0.3 || to.divideScalar(d).dot(aimDir) < Math.cos(0.38)) continue;
+      traffic.shoot(c, c.pos.clone().addScaledVector(to, -1.6).setY(c.pos.y + 0.8), 40 * (1 - d / 22));
     }
   } else {
     aim(110, 0.06);
@@ -1638,6 +1674,7 @@ function explode(at) {
       fire ? 0.28 + Math.random() * 0.25 : 0.35 + Math.random() * 0.3, fire ? 9 : 1.5);
   }
   const R = 11;
+  traffic.blast(at, R);
   for (const n of world.npcs) {
     const from = n.down ? n.down.com : n.h.group.position;
     const to = _v.copy(from).sub(at).setY(0);
@@ -1674,8 +1711,9 @@ function updateWeapons(dt) {
     const test = _v.copy(p);
     const hitWall = r.travelled > 1.5 && resolve(test, 0.25);
     const hitGround = p.y < world.groundAt(p.x, p.z) + 0.1;
+    const hitCar = r.travelled > 1.5 && traffic.hitTest(p, 0.2);
     const hitPerson = world.npcs.some((n) => (n.down ? n.down.com : _mp.copy(n.h.group.position).setY(n.h.group.position.y + 1)).distanceTo(p) < 1.3);
-    if (hitWall || hitGround || hitPerson || r.travelled > 110) {
+    if (hitWall || hitGround || hitPerson || hitCar || r.travelled > 110) {
       scene.remove(r.mesh);
       rockets.splice(i, 1);
       explode(p.clone().setY(Math.max(p.y, world.groundAt(p.x, p.z) + 0.3)));
@@ -1914,6 +1952,7 @@ function updateLighting(dt) {
   for (const l of nightLights) l.intensity = dark * 60;
   world.updateNight(dark, h);
   townLights.update(dt, camera.position, dark, h);
+  trafficDark = dark;
   // Ben's headlights: on after dark, in the rain and in fog.
   const lightsOn = player.inCar || drowning ? Math.max(dark, wx.rain > 0.2 ? 0.8 : 0, wx.fog > 0.5 ? 0.8 : 0) : 0;
   for (const l of headlights) l.intensity = lightsOn * 70;
@@ -2030,6 +2069,40 @@ function updatePrompt() {
 }
 
 // People far from the camera are not drawn (each one is dozens of meshes); the fog hides the cut.
+function updateTraffic(dt) {
+  const hit = traffic.update(dt, {
+    car: player.inCar ? car : null,
+    foot: player.inCar || drowning ? null : player.pos,
+    sedan: car,
+  }, camera.position, trafficDark);
+  // Ben's sedan ran into someone.
+  if (hit) {
+    if (player.inCar) {
+      car.pos.add(hit.push);
+      if (hit.impact > 3) {
+        car.speed *= 0.45;
+        car.dir = car.heading;
+      }
+    }
+    if (hit.impact > 4 && car.bumpCd <= 0) {
+      car.bumpCd = 1.2;
+      sfx.bump();
+      shake = Math.min(1, hit.impact * 0.05);
+    }
+  }
+  // Traffic that runs into a pedestrian knocks them flying.
+  for (const n of world.npcs) {
+    if (n.down) continue;
+    const p = n.h.group.position;
+    const c = traffic.hitTest(_v.copy(p).setY(p.y + 0.5), 0.25);
+    if (!c || c.speed < 3) continue;
+    const f = new THREE.Vector3(Math.sin(c.heading), 0, Math.cos(c.heading));
+    launch(n, new THREE.Vector3(f.x * c.speed * 0.9, 4 + c.speed * 0.4, f.z * c.speed * 0.9), new THREE.Vector3(f.z, 0, -f.x).multiplyScalar(4 + c.speed * 0.5));
+    sfx.bump();
+    sfx.yelp();
+  }
+}
+
 function cullCrowd() {
   const c = camera.position;
   const far = 90 * 90;
@@ -2077,6 +2150,7 @@ function loop() {
     else if (player.inCar) updateCar(dt);
     else updateOnFoot(dt);
     updateNPCs(dt);
+    updateTraffic(dt);
     updateWeapons(dt);
     chatter(dt);
   }

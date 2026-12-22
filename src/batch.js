@@ -72,3 +72,39 @@ export function bakeStatic(root, scene) {
   }
   return out;
 }
+
+/**
+ * Merge the meshes under `root` into one mesh per material, in root's own space (root's
+ * transform is ignored). `skip(obj)` leaves an object and everything under it out.
+ */
+export function mergeMeshes(root, skip = () => false) {
+  const saved = root.matrix.clone();
+  const savedAuto = root.matrixAutoUpdate;
+  root.matrix.identity();
+  root.matrixAutoUpdate = false;
+  root.updateMatrixWorld(true);
+  const buckets = new Map();
+  const walk = (o) => {
+    if (o !== root && skip(o)) return;
+    if (o.isMesh && !Array.isArray(o.material)) {
+      let b = buckets.get(o.material);
+      if (!b) buckets.set(o.material, (b = { geos: [], cast: false }));
+      b.geos.push(normalise(o.geometry, o.matrixWorld, !!o.material.vertexColors));
+      b.cast ||= o.castShadow;
+    }
+    for (const c of o.children) walk(c);
+  };
+  walk(root);
+  root.matrix.copy(saved);
+  root.matrixAutoUpdate = savedAuto;
+  const g = new THREE.Group();
+  for (const [material, b] of buckets) {
+    const geo = mergeGeometries(b.geos, false);
+    for (const x of b.geos) x.dispose();
+    const m = new THREE.Mesh(geo, material);
+    m.castShadow = b.cast;
+    m.receiveShadow = true;
+    g.add(m);
+  }
+  return g;
+}
