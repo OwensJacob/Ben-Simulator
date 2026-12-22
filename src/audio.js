@@ -234,5 +234,8 @@ export const sfx = {
   nag: () => { tone(440, 0.18, { type: 'square', vol: 0.05 }); tone(349, 0.3, { type: 'square', vol: 0.05, delay: 0.18 }); },
   door: () => { noise(0.12, { vol: 0.12, filter: 'lowpass', freq: 400 }); tone(90, 0.12, { vol: 0.15, delay: 0.02 }); },
   bump: () => { noise(0.25, { vol: 0.3, filter: 'lowpass', freq: 600 }); tone(70, 0.25, { vol: 0.3, slideTo: 40 }); },
+  shower: (secs) => { noise(secs, { vol: 0.09, filter: 'highpass', freq: 2600, attack: 0.3 }); noise(secs, { vol: 0.05, filter: 'bandpass', freq: 900, q: 0.4, attack: 0.3 }); },
+  plop: () => tone(240, 0.12, { vol: 0.16, slideTo: 80 }),
+  flush: () => { noise(1.8, { vol: 0.22, filter: 'lowpass', freq: 1600, slideTo: 180, attack: 0.05 }); tone(180, 1.2, { vol: 0.05, slideTo: 60, delay: 0.3 }); },
   gameOver: () => [392, 370, 349, 262].forEach((f, i) => tone(f, 0.5, { type: 'triangle', vol: 0.1, delay: i * 0.3 })),
 };

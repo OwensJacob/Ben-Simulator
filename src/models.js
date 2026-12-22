@@ -1,5 +1,6 @@
 // Character, car and prop builders (smooth, high-segment geometry).
 import * as THREE from 'three';
+import { pbr, worldUV } from './textures.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import benFaceUrl from './assets/ben-face.jpg';
@@ -18,6 +19,7 @@ function shadowed(m) {
 export function box(w, h, d, material, x = 0, y = 0, z = 0) {
   const r = Math.min(0.05, Math.min(w, h, d) * 0.3);
   const geo = r > 0.004 ? new RoundedBoxGeometry(w, h, d, 3, r) : new THREE.BoxGeometry(w, h, d);
+  if (material.userData?.tile) worldUV(geo, material.userData.tile); // lay textures out in metres
   const m = shadowed(new THREE.Mesh(geo, material));
   m.position.set(x, y, z);
   m.userData.size = [w, h, d];
@@ -307,8 +309,8 @@ function makeShoe(upper) {
  */
 export function makeHumanoid(o = {}) {
   const skin = mat(o.skin ?? 0xf1c9a5, { roughness: 0.7 });
-  const shirt = mat(o.shirt ?? 0x3b4045, { roughness: 0.95 });
-  const pants = mat(o.pants ?? 0x3d5a80, { roughness: 0.9 });
+  const shirt = pbr('fabric', { color: o.shirt ?? 0x3b4045, repeat: [10, 10], bump: 0.6 });
+  const pants = pbr('fabric', { color: o.pants ?? 0x3d5a80, repeat: [8, 8], bump: 0.9 });
   const shoes = mat(o.shoes ?? 0x2b2b2e, { roughness: 0.6 });
   const hair = mat(o.hair ?? 0x8a6a45, { roughness: 1 });
   const w = o.width ?? 1;
@@ -599,7 +601,7 @@ export function makeTrashBag() {
 
 export function makeTree(scale = 1) {
   const g = new THREE.Group();
-  const bark = mat(0x5e4228, { roughness: 1 });
+  const bark = pbr('bark', { color: 0x7a5636, repeat: [3, 2] });
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.3 * scale, 2.4 * scale, 20, 6), bark);
   trunk.position.y = 1.2 * scale;
   trunk.castShadow = true;
@@ -609,10 +611,10 @@ export function makeTree(scale = 1) {
     br.rotation.set(Math.sin(a) * tilt, 0, -Math.cos(a) * tilt);
     g.add(br);
   }
-  const greens = [0x2f7a3a, 0x3a8a42, 0x27682f, 0x44924a];
+  const greens = [0x2a5c2c, 0x336a30, 0x234f26, 0x3d7436];
   const clumps = [[0, 3.0, 0, 1.25], [0.75, 2.75, 0.3, 0.85], [-0.7, 2.8, -0.25, 0.9], [0.15, 2.7, -0.8, 0.8], [-0.2, 2.75, 0.8, 0.8], [0.25, 3.75, 0.1, 0.85]];
   clumps.forEach(([x, y, z, r], i) => {
-    const c = blob(r * scale, mat(greens[i % greens.length], { roughness: 0.95 }), 0.14, i * 1.9 + scale * 10);
+    const c = blob(r * scale, pbr('leaves', { color: new THREE.Color(greens[i % greens.length]).multiplyScalar(1.5), repeat: [6, 4] }), 0.14, i * 1.9 + scale * 10);
     c.position.set(x * scale, y * scale, z * scale);
     g.add(c);
   });

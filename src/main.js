@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld, HOUSE } from './world.js';
 import { makeBen, animateWalk, makeBeerBottle, makeFood } from './models.js';
 import * as UI from './ui.js';
@@ -27,6 +32,20 @@ const HAZE_NIGHT = new THREE.Color(0x070b18);
 scene.fog = new THREE.Fog(HAZE_DAY.clone(), 110, 420);
 
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 3000);
+
+// ---- Post-processing: ambient occlusion (contact shadows in creases) and a soft glow on bright lights ----
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
+composer.setPixelRatio(renderer.getPixelRatio());
+composer.setSize(window.innerWidth, window.innerHeight);
+composer.addPass(new RenderPass(scene, camera));
+const gtao = new GTAOPass(scene, camera, window.innerWidth, window.innerHeight);
+gtao.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.4, thickness: 1.2, scale: 1.15, samples: 12 });
+gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+composer.addPass(gtao);
+const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.7, 3.0);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+let fancy = true; // F toggles the effects off for slower machines
 
 // ---- Sky: physically based atmosphere with a visible sun disc ----
 const sky = new Sky();
@@ -76,7 +95,8 @@ const sun = new THREE.DirectionalLight(0xfff1d6, 3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
 sun.shadow.normalBias = 0.03;
-Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 260 });
+sun.shadow.radius = 2.5;
+Object.assign(sun.shadow.camera, { left: -36, right: 36, top: 36, bottom: -36, near: 1, far: 260 });
 sun.shadow.bias = -0.0005;
 scene.add(hemi, sun, sun.target);
 const sunDir = new THREE.Vector3();
@@ -457,7 +477,100 @@ function updateWatch(dt) {
   }
 }
 
-G.init({ world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat });
+// ---------------- Bathroom scenes ----------------
+// A short staged scene: Ben is moved to a spot, posed each frame, then put back during the fade.
+function stage({ pos, y = 0, heading, cam, time, pose, onDone }) {
+  player.anim = {
+    t: 0, update: updateStage, pos, y, heading, time, pose, onDone, fired: 0,
+    from: player.pos.clone(), cam: [camYaw, camPitch, camDist],
+  };
+  player.pos.set(pos.x, 0, pos.z);
+  player.heading = heading;
+  [camYaw, camPitch, camDist] = cam;
+}
+
+function updateStage(dt) {
+  const a = player.anim;
+  if (a.finished) return;
+  a.t += dt;
+  const u = Math.min(1, a.t / a.time);
+  animateWalk(ben, 0, 0);
+  ben.group.position.set(a.pos.x, a.y, a.pos.z);
+  ben.group.rotation.set(0, a.heading, 0);
+  a.pose(a, u, dt);
+  if (u >= 1) {
+    a.finished = true;
+    a.onDone();
+    setTimeout(() => {
+      player.pos.copy(a.from);
+      [camYaw, camPitch, camDist] = a.cam;
+      ben.group.rotation.set(0, player.heading, 0);
+      ben.group.position.copy(player.pos);
+      ben.head.rotation.set(0, 0, 0);
+      animateWalk(ben, 0, 0);
+      player.anim = null;
+    }, 470);
+  }
+}
+
+function shower(onDone) {
+  const TIME = 6;
+  sfx.shower(TIME);
+  const head = world.showerHead;
+  stage({
+    pos: world.showerStand, y: world.showerStand.y, heading: Math.PI / 2 + 0.5, time: TIME, onDone,
+    cam: [Math.PI - 0.95, 0.55, 5],
+    pose(a, u) {
+      // Scrubbing his hair with both hands
+      const scrub = Math.sin(a.t * 9);
+      ben.armL.rotation.x = -2.5 + 0.12 * scrub;
+      ben.armR.rotation.x = -2.5 - 0.12 * scrub;
+      ben.elbowL.rotation.x = ben.elbowR.rotation.x = -1.7;
+      ben.head.rotation.x = 0.25;
+      ben.group.rotation.y = a.heading + Math.sin(a.t * 1.4) * 0.5;
+      for (let i = 0; i < 3; i++) {
+        spawn(head, 0.9 + Math.random() * 0.9, -1 - Math.random(), -0.7 - Math.random() * 0.7, 0xbfe6ff, 0.5, 0.03);
+      }
+      if (Math.random() < 0.35) {
+        spawn(new THREE.Vector3(a.pos.x + (Math.random() - 0.5) * 0.9, 1.2, a.pos.z + (Math.random() - 0.5) * 0.9),
+          (Math.random() - 0.5) * 0.2, 0.6, (Math.random() - 0.5) * 0.2, 0xf2f6f8, 1.3, 0.11, -0.3); // steam
+      }
+      if (a.fired === 0 && u > 0.3) { a.fired = 1; UI.toast('Ben: "🎵 Dun dun dun DUN... are you ready for some FOOTBALL 🎵"'); }
+    },
+  });
+}
+
+function poop(onDone) {
+  const seat = world.toiletSeat;
+  stage({
+    pos: seat, y: -0.22, heading: Math.PI / 2, time: 6.5, onDone,
+    cam: [Math.PI / 2 - 0.55, 0.5, 4.2],
+    pose(a, u) {
+      const sm = THREE.MathUtils.smoothstep;
+      const strain = sm(u, 0.3, 0.42) * (1 - sm(u, 0.55, 0.62));
+      const shake = Math.sin(a.t * 38) * 0.012 * strain;
+      // Seated, elbows on knees, hunched over his phone
+      const lean = 0.32 + 0.1 * strain + shake;
+      ben.legL.rotation.x = ben.legR.rotation.x = -Math.PI / 2 + 0.05 - lean; // thighs stay level as he leans
+      ben.kneeL.rotation.x = ben.kneeR.rotation.x = 1.5;
+      ben.armL.rotation.x = ben.armR.rotation.x = -0.75;
+      ben.elbowL.rotation.x = ben.elbowR.rotation.x = -1.2 - 0.3 * strain;
+      ben.head.rotation.x = 0.35 - 0.55 * strain;
+      ben.group.rotation.x = lean; // YXZ order: a forward lean in his own frame
+      ben.group.position.x = a.pos.x - 0.92 * Math.sin(lean); // keep his hips over the seat
+      const say = (n, at, text, sound) => {
+        if (a.fired === n && u > at) { a.fired++; if (text) UI.toast(text); if (sound) sound(); }
+      };
+      say(0, 0.12, 'Ben: "Alright. Let\'s see what the forums are saying."');
+      say(1, 0.36, 'Ben: "Hnnngh."');
+      say(2, 0.56, null, sfx.plop);
+      say(3, 0.64, 'Ben: "Worth it. Thanks, Taco Bell."', sfx.plop);
+      say(4, 0.86, null, sfx.flush);
+    },
+  });
+}
+
+G.init({ world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat, shower, poop });
 const interactables = G.buildInteractables();
 
 // Speech-bubble anchors: a point just above each character's head.
@@ -479,6 +592,7 @@ window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (!started || S.over) return;
   if (e.code === 'Escape' && UI.isMenuOpen()) UI.closeMenu();
+  if (e.code === 'KeyF') { fancy = !fancy; UI.toast(fancy ? 'Graphics effects on' : 'Graphics effects off (F to turn back on)'); }
   if (e.code === 'KeyM') UI.toast(Audio.toggleMute() ? 'Sound off (M to turn back on)' : 'Sound on');
   if (e.code === 'KeyE' && !UI.isBusy() && !player.anim && current) current.act();
 });
@@ -504,6 +618,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
 });
 
 // ---------------- Collision ----------------
@@ -825,7 +940,8 @@ function loop() {
     Audio.setAmbient({ night: nightAmt, inside: isInside, tv: G.footballOn() });
     UI.updateHUD(S, G.hudInfo(player));
   }
-  renderer.render(scene, camera);
+  if (fancy) composer.render();
+  else renderer.render(scene, camera);
 }
 
 UI.initHUD();

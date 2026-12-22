@@ -12,6 +12,8 @@ export const isMenuOpen = () => menuOpen;
 
 const BARS = [
   { key: 'fullness', label: 'Hunger', color: '#f0a33a' },
+  { key: 'bladder', label: 'Bladder', color: '#e8d44f' },
+  { key: 'hygiene', label: 'Hygiene', color: '#5fd3c4' },
   { key: 'energy', label: 'Energy', color: '#4fb6e8' },
   { key: 'fun', label: 'Fun', color: '#8bd450' },
   { key: 'stress', label: 'Stress', color: '#e8574f', invert: true },

@@ -2,7 +2,7 @@
 import * as UI from './ui.js';
 import { sfx } from './audio.js';
 
-export const MIN_PER_SEC = 2; // game minutes per real second (a day ≈ 12 real minutes)
+export const MIN_PER_SEC = 4; // game minutes per real second (a day ≈ 6 real minutes)
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export const S = {
@@ -11,6 +11,8 @@ export const S = {
   dayCount: 1,
   daysTo40: 30,
   fullness: 60,
+  bladder: 55,
+  hygiene: 60,
   energy: 80,
   fun: 50,
   stress: 25,
@@ -92,6 +94,18 @@ function minute(sleeping) {
     if (S.energy < 10) addStat('stress', 0.04);
   }
   addStat('patience', -0.004);
+  addStat('bladder', sleeping ? -0.03 : -0.07);
+  addStat('hygiene', -0.045);
+  if (S.bladder < 15) addStat('stress', 0.08);
+  if (S.hygiene < 20) addStat('patience', -0.02); // Mom can smell him from the kitchen
+  if (S.bladder <= 0 && !S.over) {
+    S.bladder = 60;
+    S.hygiene = 0;
+    addStat('stress', 25);
+    addStat('patience', -10);
+    if (!sleeping) UI.toast('Ben did not make it to the bathroom. This is the worst day of his life (so far).', 'bad');
+    else UI.toast('Ben wet the bed. He is 39.', 'bad');
+  }
   if (S.buzz > 0) S.buzz--;
 
   S.minutes++;
@@ -192,6 +206,7 @@ const GRUMBLES = [
 export function labor(dt, kind) {
   const ease = kind === 'mower' && S.upgrades.mower ? 0.5 : 1;
   addStat('energy', -0.5 * dt * ease);
+  addStat('hygiene', -0.5 * dt); // sweat
   addStat('stress', 0.35 * dt * ease);
   grumbleCd -= dt;
   if (grumbleCd <= 0) {
@@ -285,6 +300,27 @@ function couchMenu() {
   UI.menu('The Couch', footballOn() ? '🏈 THE GAME IS ON' : 'Imprinted with the exact shape of Ben.', opts);
 }
 
+function showerMenu() {
+  UI.menu('The Shower', S.hygiene < 25 ? 'It is time. It has been time for a while.' : 'One bottle: shampoo, conditioner AND body wash.', [
+    {
+      label: 'Take a shower', sub: '15 min · Hygiene +++ · Stress −',
+      act: () => api.shower(() => activity(15, () => { S.hygiene = 100; addStat('stress', -8); addStat('energy', 4); },
+        pick(['Ben is clean. He used the 3-in-1 on everything.', 'Ben sang the entire halftime show in there.', 'Ben stood under the water thinking about RAM prices for ten minutes.']))),
+    },
+  ]);
+}
+
+function toiletMenu() {
+  const urgent = S.bladder < 25;
+  UI.menu('The Toilet', urgent ? 'Not a moment too soon.' : "Ben's second office.", [
+    {
+      label: 'Poop', sub: `${urgent ? '15' : '30'} min · Bladder +++ · Stress − · Fun +`,
+      act: () => api.poop(() => activity(urgent ? 15 : 30, () => { S.bladder = 100; addStat('stress', -6); addStat('fun', 6); addStat('hygiene', -4); },
+        pick(['Ben read three whole forum threads in there.', 'Ben emerged a new man. Light a candle.', 'Mom knocked twice. Ben said "OCCUPIED" both times.']))),
+    },
+  ]);
+}
+
 function bedMenu() {
   const m = S.minutes;
   const canSleep = m >= 20 * 60 || m < 6 * 60 || S.energy < 30;
@@ -310,6 +346,7 @@ function fridgeMenu() {
           skip(10);
           addStat('fun', 10);
           addStat('stress', -8);
+          addStat('bladder', -12);
           S.buzz = Math.max(S.buzz, 0) + 120;
           UI.toast('Ben: "Ahhh."');
           UI.toast('Crisp. Ben is not driving anywhere for a couple hours.');
@@ -423,6 +460,7 @@ function tacoMenu(driveThru) {
         S.money -= item.price;
         S.spent += item.price;
         addStat('fullness', item.full);
+        addStat('bladder', -22); // Taco Bell does what Taco Bell does
         addStat('fun', item.fun);
         if (item.energy) addStat('energy', item.energy);
         addStat('stress', -4);
@@ -500,6 +538,8 @@ export function buildInteractables() {
     { pos: W.spots.pc, r: 1.6, when: 'foot', label: () => 'Use the gaming PC', act: pcMenu },
     { pos: W.spots.couch, r: 1.8, when: 'foot', label: () => (footballOn() ? 'Watch the football game 🏈' : 'Sit on the couch'), act: couchMenu },
     { pos: W.spots.bed, r: 1.8, when: 'foot', label: () => 'Go to bed', act: bedMenu },
+    { pos: W.spots.shower, r: 1.4, when: 'foot', label: () => (P.carrying ? null : 'Take a shower'), act: showerMenu },
+    { pos: W.spots.toilet, r: 1.2, when: 'foot', label: () => (P.carrying ? null : 'Use the toilet'), act: toiletMenu },
     { pos: W.spots.fridge, r: 1.6, when: 'foot', label: () => 'Open the fridge', act: fridgeMenu },
     { pos: W.spots.mom, r: 1.8, when: 'foot', label: () => 'Talk to Mom', act: momMenu },
     { pos: W.spots.dad, r: 1.6, when: 'foot', label: () => 'Talk to Dad', act: dadMenu },
@@ -573,6 +613,8 @@ export function hudInfo(P) {
   if (footballOn()) objectives.push('🏈 Football is on!');
   if (S.fullness < 25) objectives.push('🌮 Ben is hungry. Taco Bell is calling.');
   if (S.energy < 20) objectives.push('😴 Ben needs sleep.');
+  if (S.bladder < 25) objectives.push('🚽 Ben REALLY needs the bathroom.');
+  if (S.hygiene < 25) objectives.push('🚿 Ben is ripe. Shower time.');
   objectives.push(`🎂 Survive to 40 (${S.daysTo40} days)`);
 
   const status = [];

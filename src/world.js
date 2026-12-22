@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   mat, box, cyl, makeHumanoid, makeCar, makeMower, makeTrashBag, makeTree,
 } from './models.js';
+import { pbr, worldUV } from './textures.js';
 
 export const HOUSE = { minX: -10, maxX: 10, minZ: -20, maxZ: -6 };
 
@@ -97,11 +98,27 @@ const OFF_TEX = canvasTexture((x, w, h) => {
  * skew the base into a diamond that doesn't line up with the walls.
  */
 function pyramidRoof(halfW, height, halfD, color, wallTop) {
-  const geo = new THREE.ConeGeometry(Math.SQRT2, 1, 4, 1);
+  let geo = new THREE.ConeGeometry(Math.SQRT2, 1, 4, 1);
   geo.rotateY(Math.PI / 4);
   geo.translate(0, 0.5, 0);
   geo.scale(halfW, height, halfD);
-  const m = new THREE.Mesh(geo, mat(color, { flatShading: true }));
+  // Shingle UVs: per roof face, u runs along the eave and v up the slope, in metres.
+  geo = geo.toNonIndexed();
+  geo.computeVertexNormals();
+  const pos = geo.attributes.position;
+  const a = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const along = new THREE.Vector3();
+  const up = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    n.fromBufferAttribute(geo.attributes.normal, i);
+    if (Math.abs(n.y) > 0.99) continue; // the flat underside
+    along.set(n.z, 0, -n.x).normalize();
+    up.crossVectors(n, along);
+    a.fromBufferAttribute(pos, i);
+    geo.attributes.uv.setXY(i, a.dot(along) / 1.6, a.dot(up) / 1.6);
+  }
+  const m = new THREE.Mesh(geo, pbr('shingles', { color, repeat: 1 }));
   m.position.y = wallTop;
   m.castShadow = true;
   return m;
@@ -138,30 +155,13 @@ export function buildWorld(scene) {
   };
 
   // ---- Ground, road, sidewalks ----
-  const noiseTex = (base, spread, repeat, size = 256) => {
-    const t = canvasTexture((x, w, h) => {
-      const img = x.createImageData(w, h);
-      for (let i = 0; i < w * h; i++) {
-        const n = (Math.random() - 0.5) * spread;
-        img.data[i * 4] = base[0] + n;
-        img.data[i * 4 + 1] = base[1] + n * 1.2;
-        img.data[i * 4 + 2] = base[2] + n;
-        img.data[i * 4 + 3] = 255;
-      }
-      x.putImageData(img, 0, 0);
-    }, size, size);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(repeat, repeat);
-    t.anisotropy = 8;
-    return t;
-  };
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), mat(0xffffff, { map: noiseTex([98, 160, 74], 46, 1040), roughness: 1 }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), pbr('grass', { repeat: 600 }));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   add(ground);
 
-  const asphalt = mat(0xffffff, { map: noiseTex([60, 60, 64], 26, 6), roughness: 0.95 });
-  const concrete = mat(0xffffff, { map: noiseTex([186, 183, 175], 18, 4), roughness: 0.9 });
+  const asphalt = pbr('asphalt');
+  const concrete = pbr('concrete');
   slab(box(200, 0.04, 8, asphalt, 0, 0.02, 10));
   for (let x = -96; x < 100; x += 6) add(box(2.5, 0.05, 0.18, mat(0xf2c94c), x, 0.03, 10));
   slab(box(200, 0.1, 1.6, concrete, 0, 0.05, 5.2));
@@ -170,15 +170,20 @@ export function buildWorld(scene) {
   slab(box(2, 0.05, 10.4, concrete, 0, 0.025, -0.8)); // front walk
 
   // ---- Parents' house ----
-  slab(box(20, 0.1, 14, mat(0xb08358), 0, 0.05, -13));
-  const siding = mat(0xe8dcb5);
-  const wall = (x1, z1, x2, z2) => {
+  slab(box(20, 0.1, 14, pbr('woodfloor'), 0, 0.05, -13));
+  const siding = pbr('siding', { color: 0xf0e4c0 });
+  const plaster = pbr('plaster', { color: 0xefe6d2 });
+  // `outside` is the box face (0 +X, 1 -X, 4 +Z, 5 -Z) that is the house exterior, if any.
+  const wall = (x1, z1, x2, z2, outside) => {
     const t = 0.3;
     const horiz = z1 === z2;
     const len = horiz ? Math.abs(x2 - x1) : Math.abs(z2 - z1);
     const geo = new THREE.BoxGeometry(horiz ? len + t : t, 3, horiz ? t : len + t);
     geo.translate(0, 1.5, 0);
-    const m = new THREE.Mesh(geo, siding);
+    worldUV(geo, 1.2);
+    const mats = Array(6).fill(plaster);
+    if (outside !== undefined) mats[outside] = siding;
+    const m = new THREE.Mesh(geo, mats);
     m.castShadow = m.receiveShadow = true;
     m.position.set((x1 + x2) / 2, 0, (z1 + z2) / 2);
     add(m);
@@ -187,13 +192,17 @@ export function buildWorld(scene) {
     const hd = (horiz ? t : len + t) / 2;
     collide(m.position.x - hw, m.position.x + hw, m.position.z - hd, m.position.z + hd);
   };
-  wall(-10, -20, 10, -20);
-  wall(-10, -20, -10, -6);
-  wall(10, -20, 10, -6);
-  wall(-10, -6, -1.2, -6);
-  wall(1.2, -6, 10, -6);
-  wall(-3, -20, -3, -10.2);
-  wall(-3, -8, -3, -6);
+  wall(-10, -20, 10, -20, 5);
+  wall(-10, -20, -10, -6, 1);
+  wall(10, -20, 10, -6, 0);
+  wall(-10, -6, -1.2, -6, 4);
+  wall(1.2, -6, 10, -6, 4);
+  // Ben's bedroom (back-left), bathroom (front-left) and a small hallway between them and the living room.
+  wall(-3, -20, -3, -12); // bedroom / living room
+  wall(-10, -12, -5.5, -12); // bedroom / bathroom, with the bedroom door at x -5.5..-4
+  wall(-4, -12, -3, -12);
+  wall(-6, -12, -6, -10.2); // bathroom / hallway, with the bathroom door at z -10.2..-8.6
+  wall(-6, -8.6, -6, -6);
 
   const glass = mat(0x9cc6e0, { roughness: 0.1, metalness: 0.3, emissive: 0x332200, emissiveIntensity: 0 });
   W.windowMat = glass;
@@ -204,17 +213,18 @@ export function buildWorld(scene) {
   W.wallDecor.push(add(box(2.4, 0.15, 0.4, mat(0xffffff), 0, 2.95, -5.8)));
 
   const roof = new THREE.Group();
-  roof.add(pyramidRoof(11, 3.2, 8, 0x7a3b2e, 3), box(1, 2, 1, mat(0x8b4a3a), 6, 4.6, -2));
+  roof.add(pyramidRoof(11, 3.2, 8, 0x7a3b2e, 3), box(1, 2, 1, pbr('block', { color: 0x9a5646 }), 6, 4.6, -2));
   roof.position.z = -13;
   add(roof);
   W.roof = roof;
-  add(box(1.6, 0.03, 1, mat(0x7a5c3a), 0, 0.11, -5.2)); // doormat
+  add(box(1.6, 0.03, 1, pbr('fabric', { color: 0x8a6a44 }), 0, 0.11, -5.2)); // doormat
 
+  const woodDark = pbr('wood', { color: 0x5c4630 });
   // Ben's room
-  const bed = box(1.8, 0.45, 2.4, mat(0x5a4632), -8.6, 0.25, -18.6);
+  const bed = box(1.8, 0.45, 2.4, pbr('wood', { color: 0x6e563e }), -8.6, 0.25, -18.6);
   solid(bed, 1.8, 2.4);
-  add(box(1.75, 0.16, 1.8, mat(0x2b4a8a), -8.6, 0.55, -18.3));
-  add(box(1.2, 0.16, 0.5, mat(0xf2f2f2), -8.6, 0.58, -19.5));
+  add(box(1.75, 0.16, 1.8, pbr('fabric', { color: 0x30529a }), -8.6, 0.55, -18.3));
+  add(box(1.2, 0.16, 0.5, pbr('fabric', { color: 0xf6f6f6 }), -8.6, 0.58, -19.5));
   W.spots.bed = new THREE.Vector3(-8.6, 0, -17);
 
   const desk = box(2.4, 0.08, 0.9, mat(0x222222), -5.3, 0.78, -19.3);
@@ -227,12 +237,13 @@ export function buildWorld(scene) {
   add(box(0.08, 0.3, 0.08, mat(0x111111), -5.5, 0.95, -19.6));
   add(box(0.25, 0.55, 0.5, mat(0x111111, { emissive: 0xff2bd6, emissiveIntensity: 0.5 }), -6.85, 1.1, -19.3));
   add(box(0.7, 0.03, 0.22, mat(0x333333, { emissive: 0x00ffaa, emissiveIntensity: 0.4 }), -5.4, 0.835, -19.0));
+  const chairMat = pbr('fabric', { color: 0xc42a33 });
   const chair = new THREE.Group();
-  chair.add(box(0.6, 0.12, 0.6, mat(0xb3262e), 0, 0.5, 0), box(0.6, 0.9, 0.12, mat(0xb3262e), 0, 1.0, 0.28), cyl(0.05, 0.05, 0.45, mat(0x111111), 0, 0.22, 0));
+  chair.add(box(0.6, 0.12, 0.6, chairMat, 0, 0.5, 0), box(0.6, 0.9, 0.12, chairMat, 0, 1.0, 0.28), cyl(0.05, 0.05, 0.45, mat(0x111111), 0, 0.22, 0));
   chair.position.set(-5.4, 0, -18.2);
   add(chair);
   W.spots.pc = new THREE.Vector3(-5.4, 0, -18);
-  add(box(3, 0.02, 2.2, mat(0x5b3f8c), -6.5, 0.11, -14)); // rug
+  add(box(3, 0.02, 2.2, pbr('fabric', { color: 0x67489e, bump: 2 }), -6.3, 0.11, -15.2)); // rug
   // Laundry: a heap on the floor that Ben can carry to the shelf.
   const clothColors = [0x3d5a80, 0x8b2e2e, 0x34393d, 0xdedede, 0x2e6b3a];
   const clothes = (neat) => {
@@ -247,22 +258,78 @@ export function buildWorld(scene) {
     return g;
   };
   W.laundry = clothes(false);
-  W.laundry.position.set(-8.5, 0.1, -8);
+  W.laundry.position.set(-8.3, 0.1, -13.1);
   add(W.laundry);
-  W.spots.laundry = new THREE.Vector3(-8.5, 0, -8.2);
+  W.spots.laundry = new THREE.Vector3(-8.3, 0, -13.5);
   W.carriedLaundry = clothes(false); // the armful Ben carries
   W.carriedLaundry.scale.setScalar(0.6);
   W.carriedLaundry.visible = false;
   W.shelfClothes = clothes(true); // folded on the shelf afterwards
-  W.shelfClothes.position.set(-9.58, 0.97, -10.84);
+  W.shelfClothes.position.set(-9.58, 0.97, -15.04);
   W.shelfClothes.visible = false;
   add(W.shelfClothes);
-  W.spots.shelf = new THREE.Vector3(-9, 0, -11);
-  add(box(0.6, 1.8, 0.3, mat(0x4a3826), -9.6, 0.9, -11)); // shelf
-  for (let i = 0; i < 3; i++) add(box(0.5, 0.03, 0.28, mat(0x4a3826), -9.6, 0.4 + i * 0.55, -10.84));
+  W.spots.shelf = new THREE.Vector3(-9, 0, -15.2);
+  add(box(0.6, 1.8, 0.3, woodDark, -9.6, 0.9, -15.2)); // shelf
+  for (let i = 0; i < 3; i++) add(box(0.5, 0.03, 0.28, woodDark, -9.6, 0.4 + i * 0.55, -15.04));
+
+  // ---- Bathroom (x -10..-6, z -12..-6) ----
+  slab(box(3.7, 0.02, 5.7, pbr('tile'), -8, 0.11, -9));
+  const porcelain = new THREE.MeshPhysicalMaterial({ color: 0xf7f7f4, roughness: 0.15, clearcoat: 1 });
+  const chromeB = mat(0xd8d8d8, { metalness: 1, roughness: 0.2 });
+
+  // Toilet against the west wall, facing into the room (+X)
+  const toilet = new THREE.Group();
+  toilet.add(box(0.24, 0.42, 0.5, porcelain, -0.28, 0.72, 0)); // tank
+  toilet.add(box(0.26, 0.04, 0.54, porcelain, -0.28, 0.95, 0)); // tank lid
+  toilet.add(box(0.05, 0.03, 0.08, chromeB, -0.14, 0.86, 0.17)); // flush handle
+  const bowl = cyl(0.21, 0.13, 0.42, porcelain, 0.06, 0.21, 0, 36);
+  bowl.scale.set(1.3, 1, 1);
+  toilet.add(bowl);
+  const seat = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.04, 14, 36), porcelain);
+  seat.rotation.x = Math.PI / 2;
+  seat.scale.set(1.3, 1, 0.5);
+  seat.position.set(0.06, 0.44, 0);
+  toilet.add(seat);
+  const lid = cyl(0.21, 0.21, 0.03, porcelain, -0.17, 0.66, 0, 36); // lid flipped up against the tank
+  lid.rotation.z = Math.PI / 2 - 0.12;
+  lid.scale.set(1.2, 1, 1);
+  toilet.add(lid);
+  toilet.position.set(-9.45, 0.12, -10.9);
+  add(toilet);
+  collide(-9.85, -9.0, -11.2, -10.6);
+  add(cyl(0.06, 0.06, 0.13, mat(0xffffff), -9.78, 0.85, -10.15, 20).rotateX(Math.PI / 2)); // toilet paper
+  W.spots.toilet = new THREE.Vector3(-8.7, 0, -10.9);
+  W.toiletSeat = new THREE.Vector3(-9.36, 0, -10.9);
+
+  // Sink and mirror on the bedroom-side wall
+  solid(box(1.0, 0.82, 0.5, mat(0xe9e4d8), -7.4, 0.53, -11.55), 1.0, 0.5);
+  add(box(1.04, 0.05, 0.54, porcelain, -7.4, 0.96, -11.55));
+  const basin = cyl(0.2, 0.14, 0.06, mat(0xcfd8dc, { roughness: 0.1 }), -7.4, 0.975, -11.52, 32);
+  basin.scale.set(1.3, 1, 0.8);
+  add(basin);
+  add(cyl(0.018, 0.018, 0.16, chromeB, -7.4, 1.06, -11.74, 12), box(0.03, 0.03, 0.14, chromeB, -7.4, 1.13, -11.68));
+  W.wallDecor.push(add(box(0.9, 0.8, 0.04, mat(0xcfe3ec, { metalness: 1, roughness: 0.05 }), -7.4, 1.75, -11.82)));
+  add(box(0.7, 0.02, 0.45, pbr('fabric', { color: 0x4690bd, bump: 2 }), -7.4, 0.135, -10.9)); // bath mat
+
+  // Shower stall in the front-left corner, with frosted glass
+  add(box(1.5, 0.08, 1.5, porcelain, -9.1, 0.16, -6.9));
+  const frosted = new THREE.MeshPhysicalMaterial({ color: 0xd4ecf2, roughness: 0.55, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
+  for (const panel of [box(0.04, 1.6, 1.5, frosted, -8.35, 1.0, -6.9), box(1.5, 1.6, 0.04, frosted, -9.1, 1.0, -7.65)]) {
+    panel.castShadow = false;
+    add(panel);
+  }
+  add(cyl(0.02, 0.02, 2.05, chromeB, -9.74, 1.12, -6.4, 12));
+  const showerHead = cyl(0.09, 0.03, 0.06, chromeB, -9.6, 2.1, -6.5, 20);
+  showerHead.rotation.set(0.5, 0, -0.6);
+  add(showerHead);
+  collide(-9.85, -8.33, -7.67, -6.15);
+  W.spots.shower = new THREE.Vector3(-7.9, 0, -7.9);
+  W.showerStand = new THREE.Vector3(-9.1, 0.2, -6.9);
+  W.showerHead = new THREE.Vector3(-9.6, 2.05, -6.5);
+  add(box(0.04, 0.5, 0.6, pbr('fabric', { color: 0x52a0ca, bump: 2 }), -6.2, 1.3, -7.3)); // towel on the wall by the door
 
   // Living room
-  const stand = box(2.6, 0.5, 0.5, mat(0x3d2d1e), 1, 0.25, -19.55);
+  const stand = box(2.6, 0.5, 0.5, pbr('wood', { color: 0x4a3724 }), 1, 0.25, -19.55);
   solid(stand, 2.6, 0.5);
   W.tvMat = new THREE.MeshBasicMaterial({ map: OFF_TEX });
   add(box(2.4, 1.38, 0.08, mat(0x111111), 1, 1.25, -19.6));
@@ -273,18 +340,19 @@ export function buildWorld(scene) {
     const want = on ? FIELD_TEX : OFF_TEX;
     if (W.tvMat.map !== want) { W.tvMat.map = want; W.tvMat.needsUpdate = true; }
   };
-  const couchMat = mat(0x6b5a44);
+  const couchMat = pbr('fabric', { color: 0x7d6a50, bump: 1.6 });
   const couch = box(3.2, 0.45, 1, couchMat, 1, 0.3, -12.5);
   solid(couch, 3.2, 1);
   add(box(3.2, 0.7, 0.3, couchMat, 1, 0.75, -12.1), box(0.3, 0.6, 1, couchMat, -0.6, 0.55, -12.5), box(0.3, 0.6, 1, couchMat, 2.6, 0.55, -12.5));
-  const table = box(1.6, 0.4, 0.8, mat(0x4a3826), 1, 0.2, -15);
+  const table = box(1.6, 0.4, 0.8, woodDark, 1, 0.2, -15);
   solid(table, 1.6, 0.8);
   add(cyl(0.05, 0.05, 0.22, mat(0x5a3d1e), 0.6, 0.5, -15)); // empty beer bottle
   W.spots.couch = new THREE.Vector3(1, 0, -13.6);
 
-  const recliner = box(1.1, 0.5, 1.1, mat(0x4f3a2a), -1.6, 0.3, -15.5);
+  const reclinerMat = pbr('fabric', { color: 0x5c4431 });
+  const recliner = box(1.1, 0.5, 1.1, reclinerMat, -1.6, 0.3, -15.5);
   solid(recliner, 1.1, 1.1);
-  add(box(1.1, 1.0, 0.3, mat(0x4f3a2a), -1.6, 0.8, -15.05));
+  add(box(1.1, 1.0, 0.3, reclinerMat, -1.6, 0.8, -15.05));
   const dad = makeHumanoid({ skin: 0xe9bf9d, hair: 0xb5b5b5, shirt: 0x7a2f2f, pants: 0x6b6b5a, hairStyle: 'receding', mustache: true, belly: true, glasses: true, width: 1.1 });
   dad.legL.rotation.x = dad.legR.rotation.x = -Math.PI / 2;
   dad.kneeL.rotation.x = dad.kneeR.rotation.x = 1.45;
@@ -302,7 +370,7 @@ export function buildWorld(scene) {
   solid(box(1.1, 2.1, 0.9, mat(0xf4f4f4, { roughness: 0.4 }), 9.3, 1.05, -19.4), 1.1, 0.9);
   add(box(0.05, 0.6, 0.05, mat(0x999999), 8.85, 1.3, -18.93));
   W.spots.fridge = new THREE.Vector3(9.2, 0, -18.2);
-  solid(box(1.6, 0.08, 1.2, mat(0x8a6a45), 6.3, 0.75, -16), 1.6, 1.2);
+  solid(box(1.6, 0.08, 1.2, pbr('wood', { color: 0x9c7850 }), 6.3, 0.75, -16), 1.6, 1.2);
   for (const [x, z] of [[5.6, -16.5], [7, -16.5], [5.6, -15.5], [7, -15.5]]) add(box(0.06, 0.75, 0.06, mat(0x6a4a2b), x, 0.37, z));
 
   const mom = makeHumanoid({ skin: 0xefc7a8, hair: 0xa9a9a9, shirt: 0x8a5aa8, pants: 0x4a4a5a, hairStyle: 'bun', dress: 0x6c4a86, eyes: 0x5a6e4a });
@@ -332,12 +400,13 @@ export function buildWorld(scene) {
 
   add(cyl(0.06, 0.06, 1.1, mat(0x555555), 12.4, 0.55, 3.8), box(0.4, 0.3, 0.6, mat(0x2a2a2a), 12.4, 1.2, 3.8)); // mailbox
 
-  const tallGrass = mat(0x4a8a30);
-  const bladeMats = [mat(0x3f7f2a), mat(0x5a9a35), mat(0x6f9a30)];
+  const tallGrass = pbr('grass', { color: 0xb0c890 });
+  const bladeMats = [mat(0x2f5a22), mat(0x44702a), mat(0x587a2c)];
   const bladeGeo = new THREE.ConeGeometry(0.045, 1, 6);
   bladeGeo.translate(0, 0.5, 0);
   const tileGeo = new THREE.BoxGeometry(0.99, 0.22, 0.99);
   tileGeo.translate(0, 0.11, 0);
+  worldUV(tileGeo, 5);
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   // 1 m tiles: two 8 x 8 lawns either side of the front walk (128 tiles).
@@ -391,7 +460,7 @@ export function buildWorld(scene) {
 
   // ---- Neighbors ----
   for (const [x, color] of [[-34, 0xc9d6df], [34, 0xe3c9a8]]) {
-    solid(box(14, 3.4, 11, mat(color), x, 1.7, -12), 14, 11);
+    solid(box(14, 3.4, 11, pbr('siding', { color }), x, 1.7, -12), 14, 11);
     const r = pyramidRoof(7.6, 3, 6.2, 0x4d4d4d, 3.4);
     r.position.x = x;
     r.position.z = -12;
@@ -400,8 +469,8 @@ export function buildWorld(scene) {
   }
 
   // ---- Businesses across the street ----
-  const shop = ({ cx, cz, w, d, h, wallColor, accent, text, fg, icon }) => {
-    solid(box(w, h, d, mat(wallColor), cx, h / 2, cz), w, d);
+  const shop = ({ cx, cz, w, d, h, wallColor, accent, text, fg, icon, surface = 'block' }) => {
+    solid(box(w, h, d, pbr(surface, { color: wallColor }), cx, h / 2, cz), w, d);
     add(box(w + 0.4, 0.8, d + 0.4, mat(accent), cx, h + 0.4, cz));
     const s = sign(text, `#${accent.toString(16).padStart(6, '0')}`, fg, Math.min(w * 0.8, 12), 1.6, icon);
     s.position.set(cx, h - 0.9, cz - d / 2 - 0.06);
@@ -411,7 +480,7 @@ export function buildWorld(scene) {
     for (const off of [-w * 0.3, w * 0.3]) add(box(w * 0.22, 1.6, 0.08, mat(0x9cc6e0, { roughness: 0.1 }), cx + off, 1.6, cz - d / 2 - 0.05));
     slab(box(w + 6, 0.04, 3, asphalt, cx, 0.02, cz - d / 2 - 1.5));
   };
-  shop({ cx: -50, cz: 25, w: 12, d: 10, h: 5, wallColor: 0xf2e4c9, accent: 0x702cb0, text: 'TACO BELL', fg: '#ffffff', icon: bellIcon });
+  shop({ cx: -50, cz: 25, w: 12, d: 10, h: 5, wallColor: 0xf2e4c9, accent: 0x702cb0, text: 'TACO BELL', fg: '#ffffff', icon: bellIcon, surface: 'stucco' });
   add(box(0.1, 1.2, 1.6, mat(0x9cc6e0), -43.95, 1.6, 25)); // drive-thru window
   slab(box(5, 0.04, 16, asphalt, -40.5, 0.02, 25)); // drive-thru lane
   const dtSign = sign('DRIVE THRU →', '#702cb0', '#ffffff', 3, 0.7);
