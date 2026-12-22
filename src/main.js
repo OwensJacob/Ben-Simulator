@@ -8,6 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { makeWeather } from './weather.js';
 import { makeTraffic } from './traffic.js';
+import { makeServices } from './services.js';
 import { makeTownLights } from './lights.js';
 import { updateWind } from './wind.js';
 import { buildWorld, HOUSE } from './world.js';
@@ -159,7 +160,7 @@ for (const [x, z] of [[-6.5, -13], [3.5, -13]]) {
 }
 scene.add(...nightLights);
 // ...and every street lamp, porch light and shop front in town, through a pool of real lights.
-const townLights = makeTownLights(scene, world.lightSpots, 10);
+const townLights = makeTownLights(scene, world.lightSpots, 12);
 
 // Weather: clouds, rain, fog, storms. The clouds are baked into the sky's environment map too.
 const weather = makeWeather(scene, { onThunder: (far) => Audio.thunder(far) });
@@ -212,6 +213,31 @@ const traffic = makeTraffic(scene, world, {
 world.lake.hideInMirror.push(...traffic.mirrorHidden);
 if (import.meta.env.DEV) window.__traffic = traffic;
 let trafficDark = 0;
+
+// Street lamps that can be flattened, the crew that puts them back up, and the tow truck.
+const services = makeServices(scene, world, townLights, traffic, {
+  spark: (at, count, color) => {
+    for (let i = 0; i < count; i++) spawn(at, (Math.random() - 0.5) * 7, 1 + Math.random() * 5, (Math.random() - 0.5) * 7, color, 0.35 + Math.random() * 0.35, 0.035 + Math.random() * 0.04, 14);
+  },
+  clang: (at) => {
+    if (at.distanceTo(player.pos) > 70) return;
+    sfx.clank();
+    sfx.bump();
+  },
+  knocked: (lamp, byBen) => {
+    if (!byBen) return;
+    scored(3);
+    if (Math.random() < 0.3) UI.toast(`Ben: "${pick(['That lamp was in my way.', 'Who put that there?', 'The council will fix it. That is what taxes are for.', 'I meant to do that.', 'Lights out.'])}"`);
+  },
+  remark: (kind) => {
+    if (Math.random() < 0.5) return;
+    UI.toast(`Ben: "${pick(kind === 'tow'
+      ? ['The tow truck. Nothing to see here.', 'That car was like that when I found it.', 'Take it away. Far away.']
+      : ['Look at that. Public services. My tax dollars. Well, Dad\'s tax dollars.', 'Union guys. Take your time, fellas.', 'Fix it good. I might need to hit it again.'])}"`);
+  },
+});
+for (const v of Object.values(services.fleet)) world.lake.hideInMirror.push(v.root, v.worker.group);
+if (import.meta.env.DEV) window.__services = services;
 
 // Jumping (Space, on foot). Ben is not built for it.
 const JUMP_SPEED = 5.2;
@@ -1056,6 +1082,7 @@ function aroundCar(p, r) {
 function resolve(p, r) {
   let hit = false;
   for (const c of world.colliders) {
+    if (c.off) continue;
     const cx = Math.max(c.minX, Math.min(p.x, c.maxX));
     const cz = Math.max(c.minZ, Math.min(p.z, c.maxZ));
     const dx = p.x - cx;
@@ -1135,6 +1162,7 @@ function updateOnFoot(dt) {
   resolve(player.pos, 0.4);
   aroundCar(player.pos, 0.4);
   traffic.pushOut(player.pos, 0.4);
+  services.pushOut(player.pos, 0.4);
   atEdge(player.pos, dt);
   drownCheck(player.pos, false);
   player.pos.y = THREE.MathUtils.lerp(player.pos.y, world.groundAt(player.pos.x, player.pos.z), Math.min(1, dt * 18)); // step up onto curbs
@@ -1246,10 +1274,19 @@ function updateCar(dt) {
   car.pos.z += Math.cos(car.dir) * car.speed * dt;
   // Two circles approximate the car body.
   let hit = false;
+  // Fast enough and a street lamp just folds over the bonnet.
+  const vel = _v.set(Math.sin(car.dir) * car.speed, 0, Math.cos(car.dir) * car.speed);
+  for (const off of [1.6, -1.6]) {
+    if (services.hitLamps(car.pos.clone().addScaledVector(fwd, off), 1.1, vel, true)) {
+      car.speed *= 0.8;
+      sfx.bump();
+      shake = Math.max(shake, 0.25);
+    }
+  }
   for (const off of [1.3, -1.3]) {
     const c = car.pos.clone().addScaledVector(fwd, off);
     const before = c.clone();
-    if (resolve(c, 1.05)) {
+    if (resolve(c, 1.05) | services.pushOut(c, 1.05)) {
       hit = true;
       car.pos.add(c.sub(before));
     }
@@ -1675,6 +1712,7 @@ function explode(at) {
   }
   const R = 11;
   traffic.blast(at, R);
+  services.blast(at, 8);
   for (const n of world.npcs) {
     const from = n.down ? n.down.com : n.h.group.position;
     const to = _v.copy(from).sub(at).setY(0);
@@ -2125,12 +2163,18 @@ function seatDriver() {
   if (!player.inCar) return;
   const g = world.car.group;
   g.updateMatrixWorld();
-  seatAt.set(-0.4, -0.44, 0.0).applyMatrix4(g.matrixWorld);
+  // He reclines a little, as drivers do: it keeps his head under the roof and lifts his
+  // outstretched feet clear of the floor. The lean pivots at his hips, which stay on the seat.
+  const RECLINE = 0.23;
+  const HIP = 0.92;
+  seatAt.set(-0.4, -0.44 + HIP * (1 - Math.cos(RECLINE)), HIP * Math.sin(RECLINE)).applyMatrix4(g.matrixWorld);
   ben.group.visible = true;
   ben.group.position.copy(seatAt);
-  ben.group.rotation.set(g.rotation.x, car.heading, g.rotation.z);
-  ben.legL.rotation.x = ben.legR.rotation.x = -1.45;
-  ben.kneeL.rotation.x = ben.kneeR.rotation.x = 1.35;
+  ben.group.rotation.set(g.rotation.x - RECLINE, car.heading, g.rotation.z);
+  // Legs stretched forward under the dashboard: the seat is low, and a bent knee would put
+  // his shoes through the floor.
+  ben.legL.rotation.x = ben.legR.rotation.x = -1.52;
+  ben.kneeL.rotation.x = ben.kneeR.rotation.x = 0.22;
   ben.armL.rotation.x = ben.armR.rotation.x = -1.0;
   ben.elbowL.rotation.x = ben.elbowR.rotation.x = -0.7;
   ben.armL.rotation.z = -0.15;
@@ -2151,6 +2195,7 @@ function loop() {
     else updateOnFoot(dt);
     updateNPCs(dt);
     updateTraffic(dt);
+    services.update(dt, { foot: player.inCar || drowning ? null : player.pos, sedan: car }, camera.position, trafficDark);
     updateWeapons(dt);
     chatter(dt);
   }

@@ -42,12 +42,17 @@ export function makeTownLights(scene, spots, poolSize = 10) {
   const glows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), glowMat, pooled.length);
   const o = new THREE.Object3D();
   const col = new THREE.Color();
-  pooled.forEach((s, i) => {
+  const placeGlow = (s) => {
     o.position.set(s.pos.x, (s.groundY ?? 0) + 0.13, s.pos.z);
-    o.scale.setScalar(s.pool * 2);
+    o.scale.setScalar(s.off ? 0 : s.pool * 2);
     o.updateMatrix();
-    glows.setMatrixAt(i, o.matrix);
-    glows.setColorAt(i, col.set(s.color).multiplyScalar(0.32 * (s.glow ?? 1)));
+    glows.setMatrixAt(s.glowIndex, o.matrix);
+    glows.instanceMatrix.needsUpdate = true;
+  };
+  pooled.forEach((s, i) => {
+    s.glowIndex = i;
+    placeGlow(s);
+    glows.setColorAt(i, col.set(s.color).multiplyScalar(0.24 * (s.glow ?? 1)));
   });
   glows.renderOrder = 1;
   scene.add(glows);
@@ -56,6 +61,11 @@ export function makeTownLights(scene, spots, poolSize = 10) {
   const near = [];
   return {
     glows,
+    /** Call after switching a spot's `off` flag (a lamp knocked down or repaired). */
+    refresh(s) {
+      if (s.glowIndex !== undefined) placeGlow(s);
+      sortIn = 0;
+    },
     /** focus: where the camera is looking from; dark: 0 by day .. 1 at night; hour: 0..24. */
     update(dt, focus, dark, hour) {
       glowMat.opacity = dark;
@@ -66,7 +76,7 @@ export function makeTownLights(scene, spots, poolSize = 10) {
         near.length = 0;
         if (dark > 0.02) {
           for (const s of spots) {
-            if (s.lit && !s.lit(hour)) continue;
+            if (s.off || (s.lit && !s.lit(hour))) continue;
             near.push({ s, d: s.pos.distanceToSquared(focus) });
           }
           near.sort((a, b) => a.d - b.d);

@@ -5,7 +5,7 @@ import {
   mat, box, cyl, makeGamingPC, makeHumanoid, makeCar, makeMower, makeShovel, makeTrashBag, makeTree,
 } from './models.js';
 import { pbr, worldUV } from './textures.js';
-import { bakeStatic } from './batch.js';
+import { bakeStatic, mergeMeshes } from './batch.js';
 import { makeLake } from './water.js';
 import { addSway } from './wind.js';
 
@@ -1144,6 +1144,8 @@ export function buildWorld(scene) {
   const cRock = new THREE.Color(0x6d665c);
   const cRockDark = new THREE.Color(0x4a4640);
   const cSnow = new THREE.Color(0xeef1f5);
+  // The box mountains must stay out of: the street grid, the town's walkable edge and a margin.
+  const TOWN_CLEAR = { minX: -194, maxX: 184, minZ: -100, maxZ: 128 };
   const mountain = (x, z, r, h) => {
     const geo = new THREE.ConeGeometry(r, h, 72, 30, true);
     const pos = geo.attributes.position;
@@ -1159,6 +1161,21 @@ export function buildWorld(scene) {
       const k = (0.72 + n * 0.55) * spread;
       const lift = (n - 0.5) * h * 0.12 * Math.sin(Math.PI * Math.min(1, t * 1.2));
       pos.setXYZ(i, px * k, py + lift, pz * k);
+    }
+    // Keep the town clear: within reach of the streets the slopes are cut down below the
+    // ground, rising again only beyond the town's edge.
+    const rotY = rnd() * Math.PI;
+    const cr = Math.cos(rotY);
+    const sr = Math.sin(rotY);
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const lz = pos.getZ(i);
+      const wx = x + lx * cr + lz * sr;
+      const wz = z - lx * sr + lz * cr;
+      const out = Math.max(TOWN_CLEAR.minX - wx, wx - TOWN_CLEAR.maxX, TOWN_CLEAR.minZ - wz, wz - TOWN_CLEAR.maxZ);
+      const limit = -2.5 + Math.max(0, out) * 0.85; // world height allowed here
+      const wy = pos.getY(i) + h / 2 - 2;
+      if (wy > limit) pos.setY(i, limit - (h / 2 - 2));
     }
     geo.computeVertexNormals();
     const nor = geo.attributes.normal;
@@ -1177,7 +1194,7 @@ export function buildWorld(scene) {
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const m = new THREE.Mesh(geo, mountainMat);
     m.position.set(x, h / 2 - 2, z);
-    m.rotation.y = rnd() * Math.PI;
+    m.rotation.y = rotY;
     m.receiveShadow = true;
     addS(m);
   };
@@ -1326,16 +1343,14 @@ export function buildWorld(scene) {
   const lensMat = mat(0xfff3c4, { emissive: 0xffd08a, emissiveIntensity: 0 });
   W.glowMats.push(lensMat);
   W.lampMats = [];
+  // Each lamp is one instance of a shared mesh so it can be knocked over on its own (see lamps.js).
+  W.lamps = [];
   const streetLamp = (x, z, dir) => {
-    addS(cyl(0.07, 0.11, 4.6, poleMat, x, 2.3, z, 10));
-    addS(cyl(0.16, 0.2, 0.35, poleMat, x, 0.17, z, 10)); // base
-    const arm = cyl(0.04, 0.04, 1.3, poleMat, x, 4.55, z + dir * 0.6, 8);
-    arm.rotation.x = Math.PI / 2;
-    addS(arm);
-    addS(box(0.5, 0.16, 0.7, poleMat, x, 4.55, z + dir * 1.25));
-    addS(box(0.36, 0.05, 0.5, lensMat, x, 4.46, z + dir * 1.25));
     collide(x - 0.15, x + 0.15, z - 0.15, z + 0.15);
-    lightSpot(x, 4.2, z + dir * 1.25, { intensity: 110, range: 26, pool: 7, glow: 1.4 });
+    const collider = W.colliders[W.colliders.length - 1];
+    lightSpot(x, 4.2, z + dir * 1.25, { intensity: 150, range: 30, pool: 7, glow: 1.0 });
+    const spot = W.lightSpots[W.lightSpots.length - 1];
+    W.lamps.push({ pos: new THREE.Vector3(x, 0, z), yaw: dir > 0 ? 0 : Math.PI, collider, spot });
   };
   for (let x = -90; x <= 90; x += 30) streetLamp(x, 4.5, 1);
   for (const x of [-165, -135, -112, 112, 135, 150]) streetLamp(x, 4.5, 1);
@@ -1351,6 +1366,44 @@ export function buildWorld(scene) {
   }
   // The avenues get a lamp at every corner.
   for (const x of GX) for (const z of GZ) streetLamp(x + 6.4, z + 6.4, -1);
+  {
+    // One lamp, built standing at the origin with its arm out along +z.
+    const proto = new THREE.Group();
+    proto.add(cyl(0.07, 0.11, 4.6, poleMat, 0, 2.3, 0, 10));
+    proto.add(cyl(0.16, 0.2, 0.35, poleMat, 0, 0.17, 0, 10)); // base
+    const arm = cyl(0.04, 0.04, 1.3, poleMat, 0, 4.55, 0.6, 8);
+    arm.rotation.x = Math.PI / 2;
+    proto.add(arm, box(0.5, 0.16, 0.7, poleMat, 0, 4.55, 1.25), box(0.36, 0.05, 0.5, lensMat, 0, 4.46, 1.25));
+    const merged = mergeMeshes(proto);
+    W.lampMeshes = merged.children.map((m) => {
+      const im = new THREE.InstancedMesh(m.geometry, m.material, W.lamps.length);
+      im.castShadow = m.material === poleMat;
+      im.receiveShadow = true;
+      im.userData.lens = m.material === lensMat;
+      im.frustumCulled = false; // lamps line every street, so some are always on screen anyway
+      scene.add(im);
+      return im;
+    });
+    const q = new THREE.Quaternion();
+    const qy = new THREE.Quaternion();
+    const one = new THREE.Vector3(1, 1, 1);
+    const none = new THREE.Vector3(0, 0, 0);
+    const m4 = new THREE.Matrix4();
+    /** Pose a lamp: `tilt` (radians) about the horizontal `axis` through its base; `lens` false hides the glass. */
+    W.poseLamp = (lamp, tilt = 0, axis = null, lens = true) => {
+      qy.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, lamp.yaw);
+      if (axis && tilt) q.setFromAxisAngle(axis, tilt).multiply(qy); else q.copy(qy);
+      for (const im of W.lampMeshes) {
+        m4.compose(lamp.pos, q, im.userData.lens && !lens ? none : one);
+        im.setMatrixAt(lamp.i, m4);
+        im.instanceMatrix.needsUpdate = true;
+      }
+    };
+    W.lamps.forEach((l, i) => {
+      l.i = i;
+      W.poseLamp(l);
+    });
+  }
 
   // ---- Women walking around (Ben's natural predators) ----
   const outfits = [

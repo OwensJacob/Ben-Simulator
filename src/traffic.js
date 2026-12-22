@@ -301,7 +301,7 @@ export function makeTraffic(scene, world, hooks, count = 14) {
   };
 
   const damage = (c, amount, { panic = true } = {}) => {
-    if (c.state === 'air' || c.state === 'wreck' || c.fuse > 0) return;
+    if (c.state === 'air' || c.state === 'wreck' || c.state === 'towed' || c.fuse > 0) return;
     c.health -= amount;
     if (panic) c.panic = 6;
     if (c.health <= 0) c.fuse = 0.12 + Math.random() * 0.3; // a beat before it goes up (and chains)
@@ -310,7 +310,8 @@ export function makeTraffic(scene, world, hooks, count = 14) {
   /** Obstacles traffic must not drive into: other cars, Ben's sedan, Ben on foot. */
   const obstaclesFor = (c, ben) => {
     const list = [];
-    for (const o of cars) if (o !== c && o.state !== 'air') list.push({ p: o.pos, parked: o.state !== 'drive', car: o });
+    for (const o of cars) if (o !== c && o.state !== 'air' && o.state !== 'towed') list.push({ p: o.pos, parked: o.state !== 'drive', car: o });
+    for (const o of T.extra) list.push(o); // service vans and tow trucks
     if (ben.sedan) list.push({ p: ben.sedan.pos, parked: !ben.car || Math.abs(ben.sedan.speed) < 0.3, ben: !!ben.car });
     if (ben.foot) list.push({ p: ben.foot, parked: false, ben: true, person: true });
     return list;
@@ -318,6 +319,14 @@ export function makeTraffic(scene, world, hooks, count = 14) {
 
   const T = {
     cars,
+    extra: [], // other obstacles on the road: { p, parked }
+    /** A fresh car in place of this one, somewhere out of sight. */
+    respawn(c, camPos) {
+      c.claimed = false;
+      build(c);
+      place(c, camPos, 90);
+      c.speed = c.cruise;
+    },
     /**
      * ben: { car: {pos, heading, speed} | null, foot: Vector3 | null, sedan: {pos, heading, speed} }
      * Returns { push, impact } if Ben's sedan ran into traffic this frame, else null.
@@ -365,12 +374,8 @@ export function makeTraffic(scene, world, hooks, count = 14) {
           c.group.rotation.x += (c.restX - c.group.rotation.x) * Math.min(1, dt * 6);
           c.group.rotation.z += (c.restZ - c.group.rotation.z) * Math.min(1, dt * 6);
           c.pos.y = world.groundAt(c.pos.x, c.pos.z) + (c.flipped ? 1.5 : 0);
-          // Hauled away once it has burnt out and nobody is looking.
-          if (c.wreckT > 50 && c.pos.distanceTo(camPos) > 70) {
-                  build(c);
-            place(c, camPos, 90);
-            c.speed = c.cruise;
-          }
+          // A tow truck normally comes for it (services.js); if none ever does, it quietly goes.
+          if (c.wreckT > 300 && !c.claimed && c.pos.distanceTo(camPos) > 70) this.respawn(c, camPos);
         }
         // Smoke when damaged; flames when badly hurt, and while the wreck burns.
         c.emitT -= dt;
@@ -404,7 +409,7 @@ export function makeTraffic(scene, world, hooks, count = 14) {
         }
 
         // Ben's sedan shoves traffic about, and hurts it if he hits hard.
-        if (ben.sedan && c.state !== 'air') {
+        if (ben.sedan && c.state !== 'air' && c.state !== 'towed') {
           const hit = this.carVsCar(c, ben.sedan);
           if (hit) {
             sedanHit = sedanHit ?? { push: new THREE.Vector3(), impact: 0 };
@@ -425,10 +430,10 @@ export function makeTraffic(scene, world, hooks, count = 14) {
       // Cars keep clear of each other (and of wrecks) even when they misjudge a junction.
       for (let i = 0; i < cars.length; i++) {
         const a = cars[i];
-        if (a.state === 'air') continue;
+        if (a.state === 'air' || a.state === 'towed') continue;
         for (let j = i + 1; j < cars.length; j++) {
           const b = cars[j];
-          if (b.state === 'air') continue;
+          if (b.state === 'air' || b.state === 'towed') continue;
           const dx = b.pos.x - a.pos.x;
           const dz = b.pos.z - a.pos.z;
           const d2 = dx * dx + dz * dz;

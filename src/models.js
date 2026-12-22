@@ -496,8 +496,9 @@ function makeShoe(upper) {
  */
 export function makeHumanoid(o = {}) {
   const skin = mat(o.skin ?? 0xf1c9a5, { roughness: 0.7 });
-  const shirt = pbr('fabric', { color: o.shirt ?? 0x3b4045, repeat: [10, 10], bump: 0.6 });
-  const pants = pbr('fabric', { color: o.pants ?? 0x3d5a80, repeat: [8, 8], bump: 0.9 });
+  // Cloth is not quite fully rough: a faint sheen lets lamps, headlights and sunsets read on it.
+  const shirt = pbr('fabric', { color: o.shirt ?? 0x3b4045, repeat: [10, 10], bump: 0.6, roughness: 0.82 });
+  const pants = pbr('fabric', { color: o.pants ?? 0x3d5a80, repeat: [8, 8], bump: 0.9, roughness: 0.85 });
   const shoes = mat(o.shoes ?? 0x2b2b2e, { roughness: 0.6 });
   const hair = mat(o.hair ?? 0x8a6a45, { roughness: 1 });
   const w = o.width ?? 1;
@@ -647,7 +648,7 @@ export function makeBen() {
   return makeHumanoid({
     skin: 0xe9b79a,
     hair: 0x7a5a3a,
-    shirt: 0x34393d,
+    shirt: 0x40464b,
     pants: 0x3b5578,
     belly: true,
     width: 1.06,
