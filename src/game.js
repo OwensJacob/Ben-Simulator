@@ -149,7 +149,7 @@ function completeChore() {
   S.choresDone++;
   addStat('patience', 20);
   addStat('stress', 5);
-  UI.toast(pick(['Mom: "Thank you, sweetie! See, that wasn\'t so bad."', 'Mom: "My hero!"', 'Dad: "Look at that. He CAN work."']), 'mom');
+  UI.toast(pick(['Mom: "Thank you, sweetie! See, that wasn\'t so bad."', 'Mom: "My hero!"', 'Dad: "Nice work, son. Grab a beer, you earned it."']), 'mom');
   UI.toast(type === 'mow' ? 'Ben: "I need to lie down for a week."' : 'Ben: "Physical labor: complete. Never again (until tomorrow)."');
 }
 
@@ -278,9 +278,18 @@ function bedMenu() {
 function fridgeMenu() {
   UI.menu('The Fridge', `${S.beers} beer${S.beers === 1 ? '' : 's'} · ${S.burritos} frozen burrito${S.burritos === 1 ? '' : 's'}`, [
     {
-      label: 'Crack open a beer', sub: S.beers > 0 ? '10 min · Fun + · Stress − · no driving for 2 hrs' : 'None left. Tragic.', disabled: S.beers <= 0,
-      act: () => activity(10, () => { S.beers--; addStat('fun', 10); addStat('stress', -8); S.buzz = Math.max(S.buzz, 0) + 120; },
-        'Crisp. Ben is not driving anywhere for a couple hours.'),
+      label: 'Crack open a beer', sub: S.beers > 0 ? 'Fun + · Stress − · no driving for 2 hrs' : 'None left. Tragic.', disabled: S.beers <= 0,
+      act: () => {
+        S.beers--;
+        api.drinkBeer(() => {
+          skip(10);
+          addStat('fun', 10);
+          addStat('stress', -8);
+          S.buzz = Math.max(S.buzz, 0) + 120;
+          UI.toast('Ben: "Ahhh."');
+          UI.toast('Crisp. Ben is not driving anywhere for a couple hours.');
+        });
+      },
     },
     {
       label: "Eat Mom's leftovers", sub: S.leftovers < 2 ? "15 min · Hunger + · Parents' Patience −" : 'Mom has hidden the rest.', disabled: S.leftovers >= 2,
@@ -340,10 +349,12 @@ function momMenu() {
 }
 
 const DAD_LINES = [
-  ['Dad: "When I was your age, I had a mortgage and two kids."', 8],
-  ['Dad: "That sedan still running? Check the oil. You never check the oil."', 2],
+  ['Dad: "Good to see you, bud. Pull up a seat."', -4],
+  ['Dad: "That sedan still running? I\'ll help you check the oil this weekend."', -2],
   ['Dad: "The refs were bought. All of them. Every year."', -4],
-  ['Dad: "Your mother says you\'re a computer genius. Can you fix the TV remote?"', 0],
+  ['Dad: "Your mother says you\'re a computer genius. I believe it. Can you fix the TV remote?"', -2],
+  ['Dad: "You work hard at that IT job. I\'m proud of you, son."', -8],
+  ['Dad: "No rush on moving out. I like having someone to watch the game with."', -6],
   ['Dad: *grunts approvingly at the TV*', -3],
 ];
 function dadMenu() {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildWorld, HOUSE } from './world.js';
-import { makeBen, animateWalk } from './models.js';
+import { makeBen, animateWalk, makeBeerBottle } from './models.js';
 import * as UI from './ui.js';
 import * as G from './game.js';
 
@@ -57,13 +57,13 @@ function carry(kind) {
   player.carrying = kind;
   if (kind === 'mower') {
     ben.group.add(world.mower);
-    world.mower.position.set(0, 0, 1.25);
+    world.mower.position.set(0, 0, 1.55);
     world.mower.rotation.set(0, 0, 0);
     UI.toast('Ben: "Fine. FINE."');
   } else {
     world.trashBag.visible = true;
     ben.armR.add(world.trashBag);
-    world.trashBag.position.set(0, -1.25, 0);
+    world.trashBag.position.set(0, -1.28, 0.05);
   }
 }
 
@@ -116,8 +116,62 @@ function panic() {
   UI.toast('AAAH. Ben panics and power-walks away.', 'bad');
 }
 
-G.init({ world, player, car, carry, dropCarried, enterCar, panic });
+// ---- Beer-drinking animation ----
+const bottle = makeBeerBottle();
+bottle.visible = false;
+bottle.position.set(0, -0.31, 0.03); // in Ben's right hand
+ben.elbowR.add(bottle);
+const DRINK_TIME = 5;
+const _v = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _q = new THREE.Quaternion();
+
+function drinkBeer(onDone) {
+  player.anim = { t: 0, onDone };
+  player.heading = camYaw; // turn to face the camera
+  bottle.visible = true;
+}
+
+function updateDrink(dt) {
+  const a = player.anim;
+  a.t += dt;
+  const u = Math.min(1, a.t / DRINK_TIME);
+  // Bring the bottle up, take three swigs, lower it again.
+  const ready = THREE.MathUtils.smoothstep(u, 0, 0.1) * (1 - THREE.MathUtils.smoothstep(u, 0.92, 1));
+  const sipPhase = THREE.MathUtils.clamp((u - 0.1) / 0.8, 0, 1) * 3;
+  const sip = u > 0.1 && u < 0.9 ? Math.pow(Math.sin(Math.PI * (sipPhase % 1)), 0.7) : 0;
+  animateWalk(ben, 0, 0);
+  ben.armR.rotation.x = -0.3 * ready - 1.4 * sip;
+  ben.armR.rotation.y = -0.75 * sip; // twist so the forearm folds in toward the mouth
+  ben.elbowR.rotation.x = -0.18 - 1.22 * ready - 0.6 * sip;
+  ben.head.rotation.x = -0.3 * sip;
+  ben.group.position.copy(player.pos);
+  ben.group.rotation.y = player.heading;
+  // Aim the bottle: upright while held, neck tipped toward the mouth during a swig.
+  ben.group.updateMatrixWorld(true);
+  const aim = _v.set(-0.75 * sip, 1 - 0.45 * sip, -0.35 * sip).normalize().applyQuaternion(ben.group.quaternion);
+  ben.elbowR.getWorldQuaternion(_q).invert();
+  bottle.quaternion.setFromUnitVectors(_up, aim).premultiply(_q);
+  if (u >= 1) {
+    player.anim = null;
+    bottle.visible = false;
+    ben.armR.rotation.y = 0;
+    ben.head.rotation.x = 0;
+    a.onDone();
+  }
+}
+
+G.init({ world, player, car, carry, dropCarried, enterCar, panic, drinkBeer });
 const interactables = G.buildInteractables();
+
+// Speech-bubble anchors: a point just above each character's head.
+const above = (getPos, h) => { const v = new THREE.Vector3(); return () => v.copy(getPos()).setY(h); };
+UI.setSpeakers({
+  Ben: above(() => (player.inCar ? car.pos : player.pos), 2.0),
+  Mom: above(() => world.mom.group.position, 1.95),
+  Dad: above(() => world.dad.group.position, 1.65),
+});
+for (const n of world.npcs) n.anchor = above(() => n.h.group.position, 1.95);
 if (import.meta.env.DEV) window.__ben = { S, player, car, world, ben, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
 
 // ---------------- Input ----------------
@@ -129,7 +183,7 @@ window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (!started || S.over) return;
   if (e.code === 'Escape' && UI.isMenuOpen()) UI.closeMenu();
-  if (e.code === 'KeyE' && !UI.isBusy() && current) current.act();
+  if (e.code === 'KeyE' && !UI.isBusy() && !player.anim && current) current.act();
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
@@ -143,7 +197,7 @@ renderer.domElement.addEventListener('pointerup', () => { dragging = false; });
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (!dragging) return;
   camYaw -= e.movementX * 0.006;
-  camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.004, 0.15, 1.3);
+  camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.005, 0.04, 1.5);
 });
 renderer.domElement.addEventListener('wheel', (e) => {
   camDist = THREE.MathUtils.clamp(camDist + Math.sign(e.deltaY) * 1.2, 5, 24);
@@ -191,6 +245,7 @@ const angleLerp = (a, b, t) => {
 // ---------------- Updates ----------------
 let jogGrumbleCd = 0;
 function updateOnFoot(dt) {
+  if (player.anim) return updateDrink(dt);
   const fwd = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
   const right = new THREE.Vector3(Math.cos(camYaw), 0, -Math.sin(camYaw));
   const dir = new THREE.Vector3();
@@ -226,9 +281,10 @@ function updateOnFoot(dt) {
   resolve(player.pos, 0.4);
   animateWalk(ben, player.walkT, moving ? 1 : 0);
   if (player.carrying === 'mower') {
-    ben.armL.rotation.x = ben.armR.rotation.x = -1.1;
+    ben.armL.rotation.x = ben.armR.rotation.x = -0.75;
+    ben.elbowL.rotation.x = ben.elbowR.rotation.x = -0.55;
     const f = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading));
-    const mp = player.pos.clone().addScaledVector(f, 1.25);
+    const mp = player.pos.clone().addScaledVector(f, 1.55);
     if (moving && world.cutGrassAt(mp.x, mp.z, 1.3) > 0) G.grassCut();
   } else if (player.carrying === 'trash') {
     ben.armR.rotation.x = 0;
@@ -300,7 +356,8 @@ function updateNPCs(dt) {
       n.h.armR.rotation.x = -2.6;
       setTimeout(() => { n.h.armR.rotation.x = 0; }, 900);
       G.addStat('anxiety', 25);
-      UI.toast(`Woman: "${pick(['Hi there!', 'Nice day, huh?', 'Oh, excuse me!', 'Hey!', 'Love your car!'])}"`, 'bad');
+      const line = pick(['Hi there!', 'Nice day, huh?', 'Oh, excuse me!', 'Hey!', 'Love your car!']);
+      if (!UI.say(n.anchor, line)) UI.toast(`Woman: "${line}"`, 'bad');
       UI.toast(`Ben: "${pick(["(Don't make eye contact. Don't make eye contact.)", '(Act natural. What do natural people do with their arms?)', '(Abort. ABORT.)'])}"`);
     }
   }
@@ -333,17 +390,23 @@ function updateCamera(dt) {
   const target = player.inCar ? car.pos : player.pos;
   const inside = !player.inCar && target.x > HOUSE.minX && target.x < HOUSE.maxX && target.z > HOUSE.minZ && target.z < HOUSE.maxZ;
   world.setCutaway(inside);
-  let pitch = camPitch;
+  // Entering the house or the car nudges the camera to a sensible angle once;
+  // after that the player is free to drag it anywhere.
+  const mode = player.inCar ? 'car' : inside ? 'inside' : 'foot';
+  if (mode !== updateCamera.mode) {
+    if (mode === 'inside') camPitch = Math.max(camPitch, 0.95);
+    if (mode === 'car') camPitch = Math.min(camPitch, 0.45);
+    updateCamera.mode = mode;
+  }
+  const pitch = camPitch;
   let dist = camDist;
   if (player.inCar) {
     if (Math.abs(car.speed) > 1) camYaw = angleLerp(camYaw, car.heading + Math.PI, Math.min(1, dt * 2.5));
-    pitch = Math.min(camPitch, 0.45);
     dist = Math.max(camDist, 11);
   } else if (inside) {
-    pitch = Math.max(camPitch, 0.95);
     dist = Math.min(camDist, 11);
   }
-  updateCamera.p = THREE.MathUtils.lerp(updateCamera.p ?? pitch, pitch, Math.min(1, dt * 4));
+  updateCamera.p = THREE.MathUtils.lerp(updateCamera.p ?? pitch, pitch, Math.min(1, dt * 14));
   updateCamera.d = THREE.MathUtils.lerp(updateCamera.d ?? dist, dist, Math.min(1, dt * 4));
   const p = updateCamera.p;
   const d = updateCamera.d;
@@ -359,7 +422,7 @@ function updateCamera(dt) {
 
 function updatePrompt() {
   current = null;
-  if (UI.isBusy()) return;
+  if (UI.isBusy() || player.anim) { UI.setPrompt(''); return; }
   const mode = player.inCar ? 'car' : 'foot';
   const p = player.inCar ? car.pos : player.pos;
   let bestD = Infinity;
@@ -399,6 +462,7 @@ function loop() {
   updateLighting();
   updateCamera(dt);
   updatePrompt();
+  UI.updateBubbles(camera);
   hudT -= dt;
   if (hudT <= 0) {
     hudT = 0.15;

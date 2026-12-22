@@ -48,7 +48,70 @@ export function updateHUD(S, info) {
   $('objective').innerHTML = info.objectives.map((s) => `<div>${s}</div>`).join('');
 }
 
+// ---- Speech bubbles ----
+// Speakers are registered as functions returning a world position just above the head.
+const speakers = {};
+const bubbles = []; // { el, anchor }
+let cam = null;
+
+export function setSpeakers(map) { Object.assign(speakers, map); }
+
+function onScreen(pos) {
+  if (!cam) return null;
+  const v = pos.clone().project(cam);
+  if (v.z > 1 || Math.abs(v.x) > 0.96 || v.y > 0.8 || v.y < -0.96) return null;
+  return v;
+}
+
+/** Shows text in a bubble above a character. Returns false if they are off screen. */
+export function say(anchor, text) {
+  if (!onScreen(anchor())) return false;
+  let b = bubbles.find((x) => x.anchor === anchor);
+  if (!b) {
+    const el = document.createElement('div');
+    el.className = 'bubble-stack';
+    $('bubbles').appendChild(el);
+    b = { el, anchor };
+    bubbles.push(b);
+  }
+  const line = document.createElement('div');
+  line.className = 'bubble';
+  line.textContent = text;
+  b.el.appendChild(line);
+  while (b.el.children.length > 2) b.el.firstChild.remove();
+  const life = 3200 + text.length * 45;
+  setTimeout(() => line.classList.add('out'), life);
+  setTimeout(() => {
+    line.remove();
+    if (!b.el.children.length) {
+      b.el.remove();
+      const i = bubbles.indexOf(b);
+      if (i >= 0) bubbles.splice(i, 1);
+    }
+  }, life + 400);
+  return true;
+}
+
+/** Call every frame so bubbles follow their characters. */
+export function updateBubbles(camera) {
+  cam = camera;
+  for (const b of bubbles) {
+    const v = b.anchor().clone().project(camera);
+    const hidden = v.z > 1;
+    b.el.style.visibility = hidden ? 'hidden' : '';
+    const x = Math.min(Math.max((v.x * 0.5 + 0.5) * window.innerWidth, 130), window.innerWidth - 130);
+    const y = Math.max((-v.y * 0.5 + 0.5) * window.innerHeight, 70);
+    b.el.style.transform = `translate(-50%, -100%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+  }
+}
+
 export function toast(text, kind = '') {
+  // Lines written as `Name: "speech"` go to that character's bubble when they are in view.
+  const m = /^(\w+): (.+)$/s.exec(text);
+  if (m && speakers[m[1]]) {
+    const body = /^"[^"]*"$/.test(m[2]) ? m[2].slice(1, -1) : m[2];
+    if (say(speakers[m[1]], body)) return;
+  }
   const box = $('toasts');
   const el = document.createElement('div');
   el.className = `toast ${kind}`;

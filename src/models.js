@@ -269,79 +269,156 @@ function makeSimpleHead(o, skin, hair) {
   return head;
 }
 
+/** A tapered limb segment hanging down from its origin, with rounded joints at both ends. */
+function segment(rTop, rBot, len, material) {
+  const g = new THREE.Group();
+  const shaft = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, len, 28, 1, true), material));
+  shaft.position.y = -len / 2;
+  g.add(shaft, ball(rTop, material, 0, 0, 0), ball(rBot, material, 0, -len, 0));
+  return g;
+}
+
+function makeHand(skin, side) {
+  const g = new THREE.Group();
+  g.add(ball(0.04, skin, 0, -0.04, 0, 0.5, 1.1, 0.95)); // palm
+  const fingers = box(0.03, 0.075, 0.07, skin, 0, -0.105, 0.002);
+  fingers.rotation.x = -0.15;
+  g.add(fingers);
+  const thumb = capsule(0.011, 0.06, skin, -side * 0.012, -0.055, 0.04);
+  thumb.rotation.x = -0.7;
+  g.add(thumb);
+  return g;
+}
+
+function makeShoe(upper) {
+  const g = new THREE.Group();
+  g.add(box(0.1, 0.03, 0.27, mat(0xe9e6df, { roughness: 0.8 }), 0, 0.015, 0.05)); // sole
+  g.add(ball(0.05, upper, 0, 0.05, 0.085, 0.95, 0.72, 1.9)); // toe box
+  g.add(ball(0.052, upper, 0, 0.065, -0.03, 0.95, 1.0, 1.15)); // heel
+  return g;
+}
+
 /**
- * Humanoid. Faces +Z. Options:
+ * Humanoid, about 1.8 m tall, facing +Z. Options:
  *  skin, shirt, pants, shoes, hair, eyes,
  *  hairStyle: 'short' | 'long' | 'bun' | 'receding'
  *  mustache, glasses, belly, dress (color), width, shortSleeves, photoHead
  */
 export function makeHumanoid(o = {}) {
   const skin = mat(o.skin ?? 0xf1c9a5, { roughness: 0.7 });
-  const shirt = mat(o.shirt ?? 0x3b4045, { roughness: 0.9 });
+  const shirt = mat(o.shirt ?? 0x3b4045, { roughness: 0.95 });
   const pants = mat(o.pants ?? 0x3d5a80, { roughness: 0.9 });
-  const shoes = mat(o.shoes ?? 0x262626, { roughness: 0.6 });
+  const shoes = mat(o.shoes ?? 0x2b2b2e, { roughness: 0.6 });
   const hair = mat(o.hair ?? 0x8a6a45, { roughness: 1 });
   const w = o.width ?? 1;
 
   const g = new THREE.Group();
-  const hipY = 0.9;
-  const legH = 0.86;
+  const hipY = 0.92;
+  const thighLen = 0.44;
+  const shinLen = 0.42;
 
+  // Legs: hip pivot -> thigh -> knee pivot -> shin -> shoe
   const mkLeg = (x) => {
-    const leg = limbPivot(x, hipY);
-    leg.add(capsule(0.112, legH * 0.56, pants, 0, -legH * 0.26, 0)); // thigh
-    leg.add(capsule(0.095, legH * 0.56, pants, 0, -legH * 0.7, 0)); // shin
-    leg.add(ball(0.11, shoes, 0, -legH + 0.045, 0.06, 1, 0.52, 1.6));
-    return leg;
+    const hip = limbPivot(x, hipY);
+    hip.add(segment(0.1 * w, 0.07, thighLen, pants));
+    const knee = new THREE.Group();
+    knee.position.y = -thighLen;
+    knee.add(segment(0.068, 0.05, shinLen, pants));
+    const shoe = makeShoe(shoes);
+    shoe.position.y = -shinLen - 0.06;
+    knee.add(shoe);
+    hip.add(knee);
+    return { hip, knee };
   };
-  const legL = mkLeg(-0.13 * w);
-  const legR = mkLeg(0.13 * w);
-  g.add(legL, legR);
-  g.add(ball(0.2, pants, 0, hipY + 0.03, 0, 1.42 * w, 0.62, 0.92 * w)); // hips
+  const L = mkLeg(-0.098 * w);
+  const R = mkLeg(0.098 * w);
+  g.add(L.hip, R.hip);
+  g.add(ball(0.16, pants, 0, hipY + 0.02, 0, 1.2 * w, 0.72, 0.86 * w)); // pelvis
 
   if (o.dress) {
-    const skirt = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.27 * w, 0.44 * w, 0.64, 40, 1, true), mat(o.dress, { side: THREE.DoubleSide })));
-    skirt.position.set(0, hipY - 0.22, 0);
+    const skirt = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.2 * w, 0.3 * w, 0.52, 40, 1, true), mat(o.dress, { side: THREE.DoubleSide })));
+    skirt.position.set(0, hipY - 0.2, 0);
     g.add(skirt);
   }
 
-  const torsoW = 0.62 * w;
-  const torso = shadowed(new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.36, 12, 32), shirt));
-  torso.scale.set((torsoW / 0.4) * 1.0, 1, 0.92 * w);
-  torso.position.set(0, hipY + 0.38, 0);
-  g.add(torso);
-  if (o.belly) g.add(ball(0.24, shirt, 0, hipY + 0.25, 0.07, 1.08 * w, 0.95, 0.85));
-
-  const shoulderY = hipY + 0.68;
-  const mkArm = (x) => {
-    const arm = limbPivot(x, shoulderY - 0.08);
-    if (o.shortSleeves) {
-      arm.add(capsule(0.092, 0.32, shirt, 0, -0.14, 0));
-      arm.add(capsule(0.068, 0.42, skin, 0, -0.46, 0));
-    } else {
-      arm.add(capsule(0.088, 0.36, shirt, 0, -0.16, 0));
-      arm.add(capsule(0.075, 0.38, shirt, 0, -0.47, 0));
+  // Torso: a lathed profile (hem, waist, chest, shoulders, neck hole), squashed front-to-back.
+  const belly = o.belly ? 0.022 : 0;
+  const profile = [
+    [0.166, 0.89], [0.172 + belly, 0.96], [0.166 + belly, 1.08], [0.176, 1.22],
+    [0.19, 1.34], [0.192, 1.42], [0.168, 1.49], [0.1, 1.535], [0.058, 1.555],
+  ].map(([r, y]) => new THREE.Vector2(r, y));
+  const torsoGeo = new THREE.LatheGeometry(new THREE.SplineCurve(profile).getPoints(48), 64);
+  torsoGeo.rotateY(Math.PI); // put the lathe seam at the back
+  torsoGeo.scale(1.26 * w, 1, 0.8 * w);
+  if (o.belly) {
+    // Push the front of the waist out into a gut.
+    const tp = torsoGeo.attributes.position;
+    for (let i = 0; i < tp.count; i++) {
+      const z = tp.getZ(i);
+      if (z <= 0) continue;
+      const k = Math.exp(-(((tp.getY(i) - 1.05) / 0.15) ** 2)) * Math.exp(-((tp.getX(i) / 0.2) ** 2));
+      tp.setZ(i, z + 0.075 * k * (z / 0.15));
     }
-    arm.add(ball(0.075, skin, 0, -0.71, 0, 0.85, 1.1, 1));
-    return arm;
+    torsoGeo.computeVertexNormals();
+  }
+  const torso = shadowed(new THREE.Mesh(torsoGeo, shirt));
+  g.add(torso);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.012, 12, 32), shirt);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 1.553;
+  g.add(collar);
+
+  // Arms: shoulder pivot -> upper arm -> elbow pivot -> forearm -> hand
+  const shoulderY = 1.44;
+  const upperLen = 0.3;
+  const foreLen = 0.26;
+  const mkArm = (side) => {
+    const shoulder = limbPivot(side * 0.243 * w, shoulderY);
+    shoulder.add(ball(0.062, shirt, 0, 0, 0)); // deltoid
+    if (o.shortSleeves) {
+      shoulder.add(segment(0.054, 0.046, upperLen, skin));
+      const sleeve = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.061, 0.17, 28, 1, true), shirt));
+      sleeve.material = shirt;
+      sleeve.position.y = -0.08;
+      shoulder.add(sleeve);
+    } else {
+      shoulder.add(segment(0.058, 0.05, upperLen, shirt));
+    }
+    const elbow = new THREE.Group();
+    elbow.position.y = -upperLen;
+    elbow.add(segment(o.shortSleeves ? 0.043 : 0.05, o.shortSleeves ? 0.031 : 0.04, foreLen, o.shortSleeves ? skin : shirt));
+    const hand = makeHand(skin, side);
+    hand.position.y = -foreLen;
+    elbow.add(hand);
+    elbow.rotation.x = -0.18;
+    shoulder.add(elbow);
+    shoulder.rotation.z = side * 0.07;
+    return { shoulder, elbow };
   };
-  const armL = mkArm(-(torsoW / 2 + 0.005));
-  const armR = mkArm(torsoW / 2 + 0.005);
-  g.add(armL, armR);
+  const AL = mkArm(-1);
+  const AR = mkArm(1);
+  g.add(AL.shoulder, AR.shoulder);
 
-  g.add(cyl(0.075, 0.085, 0.16, skin, 0, shoulderY + 0.07, 0));
+  g.add(cyl(0.05, 0.056, 0.12, skin, 0, 1.59, 0)); // neck
 
+  // Heads are modeled large and scaled down to a believable size.
+  const HEAD_SCALE = 0.66;
   let head;
   if (o.photoHead) {
     head = makePhotoHead(skin, hair);
-    head.position.set(0, shoulderY + 0.34, 0.01);
+    head.position.set(0, 1.6 + HEAD_R * HEAD_SY * HEAD_SCALE * 0.92, 0.012);
   } else {
     head = makeSimpleHead(o, skin, hair);
-    head.position.set(0, shoulderY + 0.32, 0);
+    head.position.set(0, 1.6 + 0.226 * HEAD_SCALE * 0.92, 0.005);
   }
+  head.scale.setScalar(HEAD_SCALE);
   g.add(head);
 
-  return { group: g, legL, legR, armL, armR, head, torso };
+  return {
+    group: g, head, torso,
+    legL: L.hip, legR: R.hip, kneeL: L.knee, kneeR: R.knee,
+    armL: AL.shoulder, armR: AR.shoulder, elbowL: AL.elbow, elbowR: AR.elbow,
+  };
 }
 
 export function makeBen() {
@@ -352,18 +429,24 @@ export function makeBen() {
     shirt: 0x34393d,
     pants: 0x3b5578,
     belly: true,
-    width: 1.02,
+    width: 1.06,
     shortSleeves: true,
     photoHead: true,
   });
 }
 
 export function animateWalk(h, t, amount) {
-  const s = Math.sin(t) * 0.65 * amount;
+  const s = Math.sin(t) * 0.55 * amount;
+  const c = Math.cos(t);
   h.legL.rotation.x = s;
   h.legR.rotation.x = -s;
-  h.armL.rotation.x = -s * 0.8;
-  h.armR.rotation.x = s * 0.8;
+  // Knees flex while the leg swings forward.
+  h.kneeL.rotation.x = Math.max(0, -c) * 0.95 * amount;
+  h.kneeR.rotation.x = Math.max(0, c) * 0.95 * amount;
+  h.armL.rotation.x = -s * 0.75;
+  h.armR.rotation.x = s * 0.75;
+  h.elbowL.rotation.x = -0.18 - Math.max(0, s) * 0.7;
+  h.elbowR.rotation.x = -0.18 - Math.max(0, -s) * 0.7;
 }
 
 // ---------------- Blue sedan ----------------
@@ -513,5 +596,17 @@ export function makeTree(scale = 1) {
     c.position.set(x * scale, y * scale, z * scale);
     g.add(c);
   });
+  return g;
+}
+
+/** A beer bottle. Origin is where the hand grips it; the neck points up (+Y). */
+export function makeBeerBottle() {
+  const g = new THREE.Group();
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x5a3312, roughness: 0.12, metalness: 0.1, clearcoat: 1 });
+  const pts = [[0, -0.05], [0.027, -0.05], [0.029, -0.04], [0.029, 0.05], [0.024, 0.075], [0.012, 0.105], [0.011, 0.15], [0.013, 0.155], [0.013, 0.162], [0, 0.162]]
+    .map(([r, y]) => new THREE.Vector2(r, y));
+  g.add(shadowed(new THREE.Mesh(new THREE.LatheGeometry(pts, 32), glass)));
+  g.add(cyl(0.0295, 0.0295, 0.05, mat(0xf3ead2, { roughness: 0.7 }), 0, 0.01, 0, 32)); // label
+  g.add(cyl(0.0297, 0.0297, 0.012, mat(0xb3262e, { roughness: 0.6 }), 0, 0.01, 0, 32)); // label stripe
   return g;
 }

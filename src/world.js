@@ -239,7 +239,9 @@ export function buildWorld(scene) {
   add(box(1.1, 1.0, 0.3, mat(0x4f3a2a), -1.6, 0.8, -15.05));
   const dad = makeHumanoid({ skin: 0xe9bf9d, hair: 0xb5b5b5, shirt: 0x7a2f2f, pants: 0x6b6b5a, hairStyle: 'receding', mustache: true, belly: true, glasses: true, width: 1.1 });
   dad.legL.rotation.x = dad.legR.rotation.x = -Math.PI / 2;
-  dad.armL.rotation.x = dad.armR.rotation.x = -0.6;
+  dad.kneeL.rotation.x = dad.kneeR.rotation.x = 1.45;
+  dad.armL.rotation.x = dad.armR.rotation.x = -0.35;
+  dad.elbowL.rotation.x = dad.elbowR.rotation.x = -1.0;
   dad.group.position.set(-1.6, -0.35, -15.4);
   dad.group.rotation.y = Math.PI;
   add(dad.group);
