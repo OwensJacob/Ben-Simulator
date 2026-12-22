@@ -68,7 +68,7 @@ const MELODY = [72, 74, 76, 79, 81, 84];
 let step = 0;
 let nextStepAt = 0;
 
-function scheduleStep(i, t) {
+function scheduleHome(i, t) {
   const bar = Math.floor(i / 8) % 4;
   const s = i % 8;
   const chord = CHORDS[bar];
@@ -88,12 +88,56 @@ function scheduleStep(i, t) {
   }
 }
 
+// ---------------- Town music: a faster, funkier groove for outdoors ----------------
+const TOWN_STEP = 60 / 112 / 4; // sixteenth notes
+// Am7 - D7 - Fmaj7 - E7, one bar each
+const TOWN_CHORDS = [[45, 48, 52, 55], [50, 54, 57, 60], [41, 45, 48, 52], [40, 44, 47, 50]];
+const TOWN_BASS = [0, null, null, 0, null, 12, null, 0, null, 7, null, null, 0, null, 10, 12];
+const TOWN_RIFF = [[69, 72, 74, 76, 79, 81], [69, 72, 74, 78, 81, 84], [69, 72, 76, 77, 81, 84], [68, 71, 74, 76, 80, 83]];
+
+function scheduleTown(i, t) {
+  const bar = Math.floor(i / 16) % 4;
+  const s = i % 16;
+  const chord = TOWN_CHORDS[bar];
+  const d = t - now();
+  const swing = s % 2 ? TOWN_STEP * 0.18 : 0;
+  // Chord stabs on the off-beats
+  if (s === 2 || s === 7 || s === 10 || s === 13) {
+    for (const n of chord) tone(midi(n + 12), TOWN_STEP * 1.3, { type: 'square', vol: 0.022, delay: d + swing, dest: musicBus, attack: 0.004 });
+  }
+  const b = TOWN_BASS[s];
+  if (b !== null) tone(midi(chord[0] - 12 + b), TOWN_STEP * 1.6, { type: 'triangle', vol: 0.3, delay: d + swing, dest: musicBus, attack: 0.006 }); // bass line
+  if (s % 4 === 0) tone(120, 0.14, { vol: 0.38, slideTo: 44, delay: d, dest: musicBus }); // four on the floor
+  if (s === 4 || s === 12) { // clap
+    noise(0.11, { vol: 0.1, filter: 'bandpass', freq: 1700, q: 0.8, delay: d, dest: musicBus });
+    noise(0.05, { vol: 0.06, filter: 'highpass', freq: 4000, delay: d + 0.012, dest: musicBus });
+  }
+  if (s % 4 === 2) noise(0.06, { vol: 0.05, filter: 'highpass', freq: 7000, delay: d, dest: musicBus }); // open hat
+  else if (s % 2 === 1) noise(0.025, { vol: 0.025, filter: 'highpass', freq: 9000, delay: d + swing, dest: musicBus }); // shaker
+  // A lead that comes and goes: plays for two passes, rests for one
+  if (Math.floor(i / 64) % 3 !== 2 && [0, 3, 6, 8, 11, 14].includes(s) && Math.random() < 0.75) {
+    const scale = TOWN_RIFF[bar];
+    const n = scale[Math.floor(Math.random() * scale.length)];
+    tone(midi(n), TOWN_STEP * 2.2, { type: 'sawtooth', vol: 0.028, delay: d + swing, dest: musicBus, attack: 0.008 });
+    tone(midi(n + 12), TOWN_STEP * 1.2, { type: 'sine', vol: 0.03, delay: d + swing, dest: musicBus });
+  }
+}
+
+const TRACKS = {
+  home: { len: STEP, bar: 8, play: scheduleHome },
+  town: { len: TOWN_STEP, bar: 16, play: scheduleTown },
+};
+let track = TRACKS.home;
+
 function musicTick() {
   if (!ctx || ctx.state !== 'running') return;
   if (nextStepAt < now()) nextStepAt = now() + 0.05;
   while (nextStepAt < now() + 0.35) {
-    scheduleStep(step++, nextStepAt);
-    nextStepAt += STEP;
+    // Change tune at the next bar line once Ben steps in or out of the house.
+    const want = amb.inside === false ? TRACKS.town : TRACKS.home;
+    if (want !== track && step % track.bar === 0) { track = want; step = 0; }
+    track.play(step++, nextStepAt);
+    nextStepAt += track.len;
   }
 }
 

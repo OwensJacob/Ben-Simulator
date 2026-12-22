@@ -19,7 +19,7 @@ export const S = {
   stress: 25,
   patience: 80,
   anxiety: 0,
-  money: 140,
+  money: 400,
   beers: 6,
   burritos: 0,
   buzz: 0, // minutes until Ben will drive again
@@ -85,19 +85,19 @@ function skip(mins, sleeping = false) {
 function minute(sleeping) {
   if (sleeping) {
     addStat('energy', 0.2);
-    addStat('fullness', -0.03);
+    addStat('fullness', -0.012);
     addStat('stress', -0.03);
   } else {
-    addStat('fullness', -0.07);
-    addStat('energy', -0.05);
+    addStat('fullness', -0.035);
+    addStat('energy', -0.025);
     addStat('fun', -0.07);
     if (S.fullness < 15) addStat('stress', 0.05);
     if (S.fun < 15) addStat('stress', 0.04);
     if (S.energy < 10) addStat('stress', 0.04);
   }
   addStat('patience', -0.0012); // under 2 points a day on its own
-  addStat('bladder', sleeping ? -0.03 : -0.07);
-  addStat('hygiene', -0.045);
+  addStat('bladder', sleeping ? -0.012 : -0.035);
+  addStat('hygiene', -0.02);
   if (S.bladder < 15) addStat('stress', 0.08);
   if (S.hygiene < 20) addStat('patience', -0.006); // Mom can smell him from the kitchen
   if (S.bladder <= 0 && !S.over) {
@@ -138,6 +138,7 @@ function newDay() {
   S.workedToday = false;
   S.leftovers = 0;
   if (S.dayCount % 3 === 1) api.world.regrowGrass();
+  api.reviveNeighbors(); // nobody on this street stays dead past breakfast
   // Ben's clothes find their way back onto the floor overnight.
   if (api.player.carrying !== 'laundry') { api.world.laundry.visible = true; api.world.shelfClothes.visible = false; }
   if (S.daysTo40 <= 0) {
@@ -213,8 +214,8 @@ const GRUMBLES = [
 /** Called every frame while Ben is doing physical labor. */
 export function labor(dt, kind) {
   const ease = kind === 'mower' && S.upgrades.mower ? 0.5 : 1;
-  addStat('energy', -0.5 * dt * ease);
-  addStat('hygiene', -0.5 * dt); // sweat
+  addStat('energy', -0.3 * dt * ease);
+  addStat('hygiene', -0.25 * dt); // sweat
   addStat('stress', 0.35 * dt * ease);
   grumbleCd -= dt;
   if (grumbleCd <= 0) {
@@ -351,6 +352,39 @@ const NEIGHBOR_CHAT = {
     'Yuki said "see you tomorrow, Ben." Tomorrow cannot come fast enough.',
   ],
 };
+
+const DEAD_CHAT = [
+  (n) => `Ben tells ${n} about his raid schedule for twenty minutes. She does not interrupt once. Best conversation he has ever had.`,
+  (n) => `Ben explains the difference between RAM and storage. ${n} listens with unusual patience.`,
+  (n) => `Ben asks ${n} about her day. She has had a rough one. He fills the silence with football stats.`,
+  (n) => `Ben sits beside ${n} and talks about Taco Bell's menu changes since 2009. No objections raised.`,
+];
+function deadNeighborMenu(n) {
+  const d = n.down;
+  UI.menu(n.name, 'She is lying very still. Ben has never felt this confident around her.', [
+    {
+      label: `Talk to ${n.name} anyway`, sub: d.talked ? 'You have said everything there is to say' : '20 min · Fun + · Stress −',
+      disabled: d.talked,
+      act: () => activity(20, () => { d.talked = true; addStat('fun', 10); addStat('stress', -10); }, pick(DEAD_CHAT)(n.name)),
+    },
+    {
+      label: 'Tell her how you feel', sub: d.confessed ? 'Already done. It went great.' : 'Finally. No pressure.',
+      disabled: d.confessed,
+      act: () => {
+        d.confessed = true;
+        addStat('fun', 15);
+        addStat('stress', -25);
+        api.swoon();
+        UI.toast(`Ben: "${n.name}, I have loved you since you moved in. ...You don't have to say anything."`);
+        UI.toast(pick(['She does not say anything. Ben takes this as a maybe.', 'That went better than every rehearsal in the mirror.', 'No rejection. Ben is counting it as a win.']));
+      },
+    },
+    {
+      label: 'Check for a pulse', sub: 'Just to be sure',
+      act: () => UI.toast(`Ben: "${pick(['Nothing. Well. She will be fine by morning. She always is.', 'I am in IT, not medicine. But no.', 'Have you tried turning her off and on again? ...Too soon.', 'This is exactly why I do not go outside.'])}"`),
+    },
+  ], 'Back away slowly');
+}
 
 function neighborMenu(n) {
   const recent = S.dayCount * 1440 + S.minutes - n.chatAt < 180;
@@ -610,8 +644,8 @@ export function buildInteractables() {
     { pos: W.spots.bed, r: 1.8, when: 'foot', label: () => 'Go to bed', act: bedMenu },
     ...W.npcs.filter((n) => n.friendly).map((n) => ({
       pos: n.h.group.position, r: 2.2, when: 'foot',
-      label: () => (P.carrying ? null : `Chat with ${n.name}`),
-      act: () => neighborMenu(n),
+      label: () => (P.carrying ? null : !n.down ? `Chat with ${n.name}` : n.down.dead && n.down.phase === 'ground' ? `Talk to ${n.name} (she seems... quiet)` : null),
+      act: () => (n.down ? deadNeighborMenu(n) : neighborMenu(n)),
     })),
     { pos: W.spots.shower, r: 1.4, when: 'foot', label: () => (P.carrying ? null : 'Take a shower'), act: showerMenu },
     { pos: W.spots.toilet, r: 1.2, when: 'foot', label: () => (P.carrying ? null : 'Use the toilet'), act: toiletMenu },

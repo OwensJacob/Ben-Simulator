@@ -663,7 +663,7 @@ function playWoW(onDone) {
   });
 }
 
-G.init({ equip, swoon, world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat, shower, poop, playWoW });
+G.init({ reviveNeighbors: () => { for (const n of world.npcs) if (n.friendly && n.down && n.down.dead) respawn(n); }, equip, swoon, world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat, shower, poop, playWoW });
 const interactables = G.buildInteractables();
 
 // Speech-bubble anchors: a point just above each character's head.
@@ -795,7 +795,7 @@ function updateOnFoot(dt) {
   const jogging = (keys.ShiftLeft || keys.ShiftRight) && !player.carrying && S.energy > 5 && dir.lengthSq() > 0;
   if (jogging) {
     speed = 6.5;
-    G.addStat('energy', -0.8 * dt);
+    G.addStat('energy', -0.5 * dt);
     jogGrumbleCd -= dt;
     if (jogGrumbleCd <= 0) { jogGrumbleCd = 9; UI.toast(`Ben: "${line('jog')}"`); }
   }
@@ -1045,7 +1045,7 @@ function updateDowned(n, dt) {
   if (d.dead) {
     // The dead are replaced after a while, wherever the body ended up.
     d.age = (d.age ?? 0) + dt;
-    if (d.age > 40) { respawn(n); return; }
+    if (d.age > 40 && !n.friendly) { respawn(n); return; }
   }
   if (d.phase === 'air') {
     // Free flight with gravity and tumbling.
@@ -1122,7 +1122,7 @@ function updateDowned(n, dt) {
       d.pool.position.set(d.com.x, world.groundAt(d.com.x, d.com.z) + 0.012, d.com.z);
       const size = 0.25 + 0.75 * (1 - Math.exp(-d.t * 0.5));
       d.pool.scale.set(size, 1, size * 0.85);
-      if (d.t > 25) respawn(n);
+      if (d.t > 25 && !n.friendly) respawn(n);
     } else if (d.t > 4) {
       d.phase = 'up';
       d.t = 0;
