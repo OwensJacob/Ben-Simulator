@@ -610,3 +610,56 @@ export function makeBeerBottle() {
   g.add(cyl(0.0297, 0.0297, 0.012, mat(0xb3262e, { roughness: 0.6 }), 0, 0.01, 0, 32)); // label stripe
   return g;
 }
+
+/** Taco Bell food props. Origin is where the hand grips them; "up" is +Y. */
+export function makeFood(kind) {
+  const g = new THREE.Group();
+  const tortilla = mat(0xe8c98a, { roughness: 0.9 });
+  const shell = mat(0xe9b23c, { roughness: 0.8, side: THREE.DoubleSide });
+  const meat = mat(0x6b3d1f, { roughness: 1 });
+  const lettuce = mat(0x6fb53a, { roughness: 0.9 });
+  const cheese = mat(0xf6a21c, { roughness: 0.7 });
+  if (kind === 'cup') {
+    const cup = mat(0x18b7a6, { roughness: 0.5 });
+    g.add(cyl(0.036, 0.027, 0.13, cup, 0, 0.03, 0, 32));
+    g.add(cyl(0.038, 0.038, 0.008, mat(0xf2f2f2, { roughness: 0.4 }), 0, 0.099, 0, 32)); // lid
+    g.add(cyl(0.004, 0.004, 0.09, mat(0x702cb0), 0.008, 0.14, 0, 12)); // straw
+    g.add(cyl(0.0365, 0.033, 0.03, mat(0x702cb0, { roughness: 0.6 }), 0, 0.045, 0, 32)); // logo band
+  } else if (kind === 'wrap') {
+    // Crunchwrap: a flat hexagon held on edge.
+    const hex = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 6), tortilla));
+    hex.rotation.x = Math.PI / 2;
+    hex.position.y = 0.05;
+    g.add(hex);
+    const sear = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.032, 6), mat(0xb98a4a, { roughness: 1 }));
+    sear.rotation.x = Math.PI / 2;
+    sear.position.y = 0.05;
+    g.add(sear);
+  } else if (kind === 'nachos') {
+    g.add(cyl(0.07, 0.05, 0.03, mat(0x1c1c1c, { roughness: 0.6 }), 0, 0, 0, 32)); // tray
+    for (let i = 0; i < 9; i++) {
+      const chip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.004, 3), shell);
+      chip.position.set(Math.cos(i * 2.4) * 0.035, 0.025 + (i % 3) * 0.008, Math.sin(i * 2.4) * 0.035);
+      chip.rotation.set(i * 0.7, i * 1.3, 0.5);
+      g.add(chip);
+    }
+    g.add(ball(0.03, cheese, 0, 0.035, 0, 1.3, 0.4, 1.3));
+    g.add(ball(0.014, mat(0xf4f1ea), 0.01, 0.05, 0.005));
+  } else {
+    // Hard-shell taco: two half-discs in a V with fillings between.
+    for (const sz of [-1, 1]) {
+      const half = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.005, 32, 1, false, Math.PI / 2, Math.PI), shell));
+      half.rotation.x = -Math.PI / 2 + sz * 0.26; // stand it up, curved edge down, leaning out
+      half.position.set(0, 0.075, sz * 0.026);
+      g.add(half);
+    }
+    const beef = capsule(0.017, 0.11, meat, 0, 0.05, 0);
+    beef.rotation.z = Math.PI / 2;
+    g.add(beef);
+    for (let i = 0; i < 6; i++) {
+      const bit = ball(0.014, i % 2 ? cheese : lettuce, -0.045 + i * 0.018, 0.072 + (i % 3) * 0.004, (i % 2 ? 0.006 : -0.006), 1.2, 0.7, 1);
+      g.add(bit);
+    }
+  }
+  return g;
+}

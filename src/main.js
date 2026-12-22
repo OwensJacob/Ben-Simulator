@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildWorld, HOUSE } from './world.js';
-import { makeBen, animateWalk, makeBeerBottle } from './models.js';
+import { makeBen, animateWalk, makeBeerBottle, makeFood } from './models.js';
 import * as UI from './ui.js';
 import * as G from './game.js';
 
@@ -116,27 +116,43 @@ function panic() {
   UI.toast('AAAH. Ben panics and power-walks away.', 'bad');
 }
 
-// ---- Beer-drinking animation ----
-const bottle = makeBeerBottle();
-bottle.visible = false;
-bottle.position.set(0, -0.31, 0.03); // in Ben's right hand
-ben.elbowR.add(bottle);
-const DRINK_TIME = 5;
+// ---- Eating and drinking animation (beer, Taco Bell) ----
+// Props ride in Ben's hand; `tip` is how far the prop tips toward his mouth,
+// `head` how far his head tilts (negative = back), `bites` adds crunch bubbles.
+const HAND = [0, -0.31, 0.03];
+const mkProp = (obj, opts) => {
+  obj.visible = false;
+  obj.position.set(...HAND);
+  ben.elbowR.add(obj);
+  return { obj, ...opts };
+};
+const PROPS = {
+  beer: mkProp(makeBeerBottle(), { tip: 1, head: -0.3 }),
+  cup: mkProp(makeFood('cup'), { tip: 0.45, head: 0.05 }),
+  taco: mkProp(makeFood('taco'), { size: 1.35, tip: 0.5, head: 0.14, bites: true }),
+  wrap: mkProp(makeFood('wrap'), { size: 1.25, tip: 0.5, head: 0.14, bites: true }),
+  nachos: mkProp(makeFood('nachos'), { size: 1.3, tip: 0.3, head: 0.16, bites: true }),
+};
+const CONSUME_TIME = 5;
 const _v = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
 
-function drinkBeer(onDone) {
-  player.anim = { t: 0, onDone, update: updateDrink };
+function consume(kind, onDone) {
+  const prop = PROPS[kind] ?? PROPS.taco;
+  player.anim = { t: 0, onDone, update: updateConsume, prop, bite: 0 };
   player.heading = camYaw; // turn to face the camera
-  bottle.visible = true;
+  prop.obj.scale.setScalar(prop.size ?? 1);
+  prop.obj.visible = true;
 }
+const drinkBeer = (onDone) => consume('beer', onDone);
 
-function updateDrink(dt) {
+function updateConsume(dt) {
   const a = player.anim;
+  const { prop } = a;
   a.t += dt;
-  const u = Math.min(1, a.t / DRINK_TIME);
-  // Bring the bottle up, take three swigs, lower it again.
+  const u = Math.min(1, a.t / CONSUME_TIME);
+  // Bring it up, take three swigs or bites, lower it again.
   const ready = THREE.MathUtils.smoothstep(u, 0, 0.1) * (1 - THREE.MathUtils.smoothstep(u, 0.92, 1));
   const sipPhase = THREE.MathUtils.clamp((u - 0.1) / 0.8, 0, 1) * 3;
   const sip = u > 0.1 && u < 0.9 ? Math.pow(Math.sin(Math.PI * (sipPhase % 1)), 0.7) : 0;
@@ -144,22 +160,37 @@ function updateDrink(dt) {
   ben.armR.rotation.x = -0.3 * ready - 1.4 * sip;
   ben.armR.rotation.y = -0.75 * sip; // twist so the forearm folds in toward the mouth
   ben.elbowR.rotation.x = -0.18 - 1.22 * ready - 0.6 * sip;
-  ben.head.rotation.x = -0.3 * sip;
+  ben.head.rotation.x = prop.head * sip;
   ben.group.position.copy(player.pos);
   ben.group.rotation.y = player.heading;
-  // Aim the bottle: upright while held, neck tipped toward the mouth during a swig.
+  // Aim the prop: upright while held, tipped toward the mouth during a swig or bite.
   ben.group.updateMatrixWorld(true);
-  const aim = _v.set(-0.75 * sip, 1 - 0.45 * sip, -0.35 * sip).normalize().applyQuaternion(ben.group.quaternion);
+  const k = sip * prop.tip;
+  const aim = _v.set(-0.75 * k, 1 - 0.45 * k, -0.35 * k).normalize().applyQuaternion(ben.group.quaternion);
   ben.elbowR.getWorldQuaternion(_q).invert();
-  bottle.quaternion.setFromUnitVectors(_up, aim).premultiply(_q);
+  prop.obj.quaternion.setFromUnitVectors(_up, aim).premultiply(_q);
+  // Each bite lands at the top of a lift: crunch, and the food gets smaller.
+  if (prop.bites && a.bite < 3 && sipPhase > a.bite + 0.5) {
+    a.bite++;
+    prop.obj.scale.setScalar((prop.size ?? 1) * (1 - a.bite * 0.2));
+    UI.toast(`Ben: "${['*CRUNCH*', '*crunch crunch*', 'Mmmf. So good.'][a.bite - 1]}"`);
+  }
   if (u >= 1) {
     player.anim = null;
-    bottle.visible = false;
+    prop.obj.visible = false;
     ben.armR.rotation.y = 0;
     ben.head.rotation.x = 0;
     a.onDone();
   }
 }
+
+// In the car Ben can't be seen, so eating is just happy noises from the sedan.
+function eatInCar(onDone) {
+  const lines = ['*bag rustling*', '*CRUNCH*', '*crunch crunch*', 'Mmmf. So good.'];
+  lines.forEach((l, i) => setTimeout(() => UI.toast(`Ben: "${l}"`), i * 900));
+  setTimeout(onDone, lines.length * 900 + 500);
+}
+const eat = (kind, onDone) => (player.inCar ? eatInCar(onDone) : consume(kind, onDone));
 
 // ---- Watching TV on the couch ----
 const WATCH_TIME = 8;
@@ -231,7 +262,7 @@ function updateWatch(dt) {
   }
 }
 
-G.init({ world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV });
+G.init({ world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat });
 const interactables = G.buildInteractables();
 
 // Speech-bubble anchors: a point just above each character's head.
@@ -242,7 +273,7 @@ UI.setSpeakers({
   Dad: above(() => world.dad.group.position, 1.65),
 });
 for (const n of world.npcs) n.anchor = above(() => n.h.group.position, 1.95);
-if (import.meta.env.DEV) window.__ben = { S, player, car, world, ben, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
+if (import.meta.env.DEV) window.__ben = { S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
 
 // ---------------- Input ----------------
 const keys = {};

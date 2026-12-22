@@ -367,10 +367,10 @@ function dadMenu() {
 }
 
 const TACO_MENU = [
-  { name: 'Crunchwrap Supreme', price: 6.49, full: 40, fun: 8 },
+  { name: 'Crunchwrap Supreme', prop: 'wrap', price: 6.49, full: 40, fun: 8 },
   { name: 'Cheesy Gordita Crunch', price: 5.29, full: 32, fun: 7 },
-  { name: 'Nachos BellGrande', price: 6.19, full: 35, fun: 6 },
-  { name: 'Large Baja Blast', price: 2.99, full: 4, fun: 8, energy: 6 },
+  { name: 'Nachos BellGrande', prop: 'nachos', price: 6.19, full: 35, fun: 6 },
+  { name: 'Large Baja Blast', prop: 'cup', price: 2.99, full: 4, fun: 8, energy: 6 },
   { name: 'Taco Party Pack (12)', price: 25.99, full: 100, fun: 25 },
 ];
 function tacoMenu(driveThru) {
@@ -393,14 +393,14 @@ function tacoMenu(driveThru) {
           return api.panic();
         }
       }
-      activity(10, () => {
+      api.eat(item.prop ?? 'taco', () => activity(10, () => {
         S.money -= item.price;
         S.spent += item.price;
         addStat('fullness', item.full);
         addStat('fun', item.fun);
         if (item.energy) addStat('energy', item.energy);
         addStat('stress', -4);
-      }, pick(['Taco Bell does not count as spending money. It is an investment.', 'Ben is at peace.', 'Ben ate it in the parking lot. Perfect.']));
+      }, pick(['Taco Bell does not count as spending money. It is an investment.', 'Ben is at peace.', 'Ben ate it in the parking lot. Perfect.'])));
     },
   }));
   UI.menu(driveThru ? 'Taco Bell Drive-Thru' : 'Taco Bell', driveThru ? 'A voice through a speaker. Manageable.' : "Don't make eye contact. Point at the menu.", opts);
