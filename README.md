@@ -37,7 +37,10 @@ A 3D life-sim built with [Three.js](https://threejs.org/). Ben is 39, works in I
 - **Mayhem:** pedestrians can be run over or shot (pistol, shotgun, RPG) and fly off as ragdolls. It costs Ben nothing and he finds it fun. They come back later.
 - **Traffic:** other drivers circle the town, turning at junctions, stopping for Ben and honking at him, and pulling round anything stalled in the road. Shoot a car and it smokes, then catches fire, then blows up; an RPG does it in one. Explosions set off cars nearby, and a tow truck comes to winch the burnt-out wrecks onto its lift and haul them off.
 - **Street lamps:** hit one fast enough (or blow it up) and it folds over and goes dark. A while later the council's van turns up, puts out cones, and a worker welds it back up and gets the light going again. The van and the tow truck can be shot and blown up too; the council sends another one later.
-- **Mailboxes and bins:** drive into them, run into them, shoot them or blow them up and they tumble across the lawn, spilling letters or rubbish. Their owners stand them back up when Ben isn't looking. Ben's own mailbox has a letter in it every day.
+- **Mailboxes and bins:** drive into them, run into them, shoot them or blow them up and they tumble across the lawn, spilling letters or rubbish. The council's crew comes round to stand them back up. Ben's own mailbox has a letter in it every day.
+- **Picket fences:** drive through one and that section bursts into flying pickets and rails that land scattered across the lawn. Explosions and runaway traffic smash them too, and the same crew comes to nail them back together.
+- **Ambulance:** when somebody in town is killed, an ambulance arrives with its lights going, and a paramedic wheels a stretcher over, loads the body under a sheet and drives off. The ambulance can be blown up too.
+- **Saving:** the game saves itself every minute and whenever you leave the page. **Continue** on the title screen picks up where you left off, and the pause menu has **Save game** and **Load last save**. Saves are kept in your browser's local storage, so they stay on that browser and computer.
 - **Easter eggs:** six garden gnomes are hidden around town. There is also the Konami code, and a few words you can just type.
 - **The edge of town:** mountains, woods and a lake surround the town. Ben won't go further; that would be too far from home. The lake drowns him.
 - **Endings:** the game over screen says what went wrong, offers a tip on what Ben could do better, and shows the run's stats.
@@ -68,7 +71,9 @@ Then open the URL Vite prints (http://localhost:5173 by default). `npm run build
 - `src/water.js`: the lake shader and its mirror reflection
 - `src/weather.js`: clouds, rain, fog, lightning and the weather schedule
 - `src/traffic.js`: traffic cars, their driving, damage, fire, smoke and explosions
-- `src/services.js`: knock-over street lamps, the lamp repair crew and the tow truck
+- `src/services.js`: knock-over street lamps, the repair crew, the tow truck and the ambulance
+- `src/fences.js`: picket fences that smash apart
+- `src/save.js`: saving and loading
 - `src/props.js`: mailboxes and wheelie bins that can be knocked flying
 - `src/eggs.js`: easter eggs
 - `src/lights.js`: the town's night lights (a pool of real lights moved to the lamps nearest the camera)

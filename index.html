@@ -110,6 +110,8 @@
     .screen p { max-width: 560px; margin: 12px auto; font-size: 17px; opacity: 0.85; line-height: 1.5; }
     .screen button { margin-top: 18px; font: inherit; font-size: 20px; font-weight: 800; background: #ffd23c; color: #222; border: none; border-radius: 10px; padding: 14px 34px; cursor: pointer; }
     .screen button:hover { background: #ffe27a; }
+    .screen button.secondary { display: block; margin: 12px auto 0; font-size: 16px; padding: 10px 26px; background: rgba(255,255,255,0.14); color: #fff; }
+    .screen button.secondary:hover { background: rgba(255,255,255,0.26); }
     #end { background: radial-gradient(circle at 50% 35%, rgba(120, 30, 40, 0.88), rgba(0, 0, 0, 0.96)); overflow-y: auto; padding: 20px; }
     #end.win { background: radial-gradient(circle at 50% 35%, rgba(40, 110, 70, 0.88), rgba(0, 0, 0, 0.96)); }
     #end > div { max-width: 640px; }
@@ -163,6 +165,8 @@
     <div>
       <h1>BEN SIMULATOR</h1>
       <p><b>Survive until Ben's birthday without getting fired or kicked out</b></p>
+      <button id="continueBtn" class="hidden">Continue</button>
+      <p id="continueInfo" class="controls hidden"></p>
       <button id="startBtn">Start Being Ben</button>
       <p class="controls">WASD to move · drag the mouse to look · E to interact</p>
     </div>
@@ -175,6 +179,7 @@
       <div class="end-why"><b>What happened</b><p id="endBody"></p></div>
       <div class="end-advice"><b id="endAdviceLabel"></b><p id="endAdvice"></p></div>
       <div id="endStats"></div>
+      <button id="loadSaveBtn" class="hidden">Load Last Save</button>
       <button id="restartBtn">Be Ben Again</button>
     </div>
   </div>

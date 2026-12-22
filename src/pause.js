@@ -85,9 +85,12 @@ function show(title, sub, children) {
   box.replaceChildren(el('h2', '', title), el('p', '', sub), ...children);
 }
 
-function mainView() {
-  show('Paused', 'Ben appreciates the break.', [
+function mainView(note = 'Ben appreciates the break.') {
+  const saved = hooks.saveInfo?.();
+  show('Paused', note, [
     button('Resume', resume),
+    button('Save game', () => mainView(hooks.save?.() ? 'Saved. Ben\'s progress is safe in this browser.' : 'Could not save right now.')),
+    ...(saved ? [button('Load last save', confirmLoadView)] : []),
     button('Settings', settingsView),
     button('Controls', controlsView),
     button('Start over', confirmRestartView),
@@ -109,7 +112,7 @@ function settingsView() {
     toggle('Invert vertical look', 'invertY'),
     el('h3', 'set-head', 'Display'),
     toggle('Show the controls hint', 'showHelp'),
-    button('Back', mainView, 'opt leave'),
+    button('Back', () => mainView(), 'opt leave'),
   ]);
 }
 
@@ -120,13 +123,20 @@ function controlsView() {
     k.innerHTML = keysHTML(spec);
     table.append(k, el('span', '', what));
   }
-  show('Controls', 'Everything Ben can be made to do.', [table, button('Back', mainView, 'opt leave')]);
+  show('Controls', 'Everything Ben can be made to do.', [table, button('Back', () => mainView(), 'opt leave')]);
 }
 
 function confirmRestartView() {
-  show('Start over?', 'Ben goes back to day 1. This run is lost.', [
-    button('Yes, start over', () => location.reload()),
-    button('No, keep going', mainView, 'opt leave'),
+  show('Start over?', 'Ben goes back to day 1. This run, and its save, are lost.', [
+    button('Yes, start over', () => { hooks.clearSave?.(); location.reload(); }),
+    button('No, keep going', () => mainView(), 'opt leave'),
+  ]);
+}
+
+function confirmLoadView() {
+  show('Load last save?', `${hooks.saveInfo?.() ?? ''}. Anything since then is lost.`, [
+    button('Yes, load it', () => hooks.load?.()),
+    button('No, keep going', () => mainView(), 'opt leave'),
   ]);
 }
 

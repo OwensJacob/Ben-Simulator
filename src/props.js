@@ -1,6 +1,6 @@
 // Mailboxes and wheelie bins: knock them over with the car, a kick at a run, a bullet or a blast.
-// They tumble, slide and come to rest on their side, and whoever owns them stands them back up
-// once Ben isn't looking.
+// They tumble, slide and come to rest on their side until the repair crew (services.js) comes
+// round and stands them back up. If no crew ever does, they reappear once Ben is far away.
 //
 // Every prop of a kind is one instance of a shared mesh (see world.js for where they stand).
 import * as THREE from 'three';
@@ -207,19 +207,13 @@ export function makeProps(scene, world, camera, hooks) {
       p.vel.set(0, 0, 0);
       p.spin = 0;
       p.downAt = time;
-      p.standAfter = 45 + Math.random() * 50;
+      p.standAfter = 420; // only if the crew never makes it
     }
     pose(p);
   };
 
   // Stand it back up once nobody can see: far away, or behind the camera.
-  const unseen = (p) => {
-    const d = p.pos.distanceTo(camera.position);
-    if (d > 45) return true;
-    camera.getWorldDirection(_f);
-    _w.copy(p.pos).sub(camera.position);
-    return d > 10 && _w.dot(_f) < 0;
-  };
+  const unseen = (p) => p.pos.distanceTo(camera.position) > 60 && p.home.distanceTo(camera.position) > 60;
   const standUp = (p, ben) => {
     if (ben && Math.hypot(ben.x - p.home.x, ben.z - p.home.z) < 1.5) return;
     p.pos.copy(p.home);
@@ -228,6 +222,8 @@ export function makeProps(scene, world, camera, hooks) {
     p.w = 0;
     p.state = 'up';
     p.collider.off = false;
+    p.claimed = false;
+    p.job = null;
     pose(p);
   };
 
@@ -265,6 +261,13 @@ export function makeProps(scene, world, camera, hooks) {
         p.vel.y += 4 * (1 - d / R);
       }
     },
+    /** Props lying knocked over, waiting for the crew: { pos, brokenFor, fix() }. */
+    broken() {
+      return props.filter((p) => p.state === 'down' && !p.claimed).map((p) => ({
+        pos: p.pos, brokenFor: time - p.downAt, ref: p, fix: () => standUp(p, null),
+        claim: () => { p.claimed = true; }, unclaim: () => { p.claimed = false; },
+      }));
+    },
     /** The nearest prop along a ray, as { prop, t, point }. */
     raycast(origin, dir, max = 120) {
       let best = null;
@@ -292,7 +295,7 @@ export function makeProps(scene, world, camera, hooks) {
       time += dt;
       for (const p of props) {
         if (p.state === 'air') step(p, dt);
-        else if (p.state === 'down' && time - p.downAt > p.standAfter && unseen(p)) standUp(p, ben);
+        else if (p.state === 'down' && !p.claimed && time - p.downAt > p.standAfter && unseen(p)) standUp(p, ben);
       }
       // Traffic ploughs through anything in the road, and wrecks flying past take things out too.
       for (const c of cars) {

@@ -321,6 +321,22 @@ const NEIGHBOR_JOBS = [
 ];
 const JOB_THANKS = ['Thank you so much, Ben! You\'re a lifesaver!', 'You\'re the best, Ben! Here, I insist.', 'I don\'t know what I\'d do without you next door!', 'Ben, you\'re amazing! Take it, please!'];
 
+/** What the save needs from here: the stats, and which of today's jobs are done for each neighbor. */
+export function saveState() {
+  const jobs = {};
+  for (const n of api.world.npcs) if (n.friendly && n.jobsDay === S.dayCount) jobs[n.name] = n.jobs.map((j) => j.done);
+  return { S: JSON.parse(JSON.stringify(S)), jobs };
+}
+export function loadState(d) {
+  Object.assign(S, d.S);
+  S.over = false;
+  S.anxiety = 0;
+  for (const n of api.world.npcs) {
+    const done = d.jobs?.[n.name];
+    if (n.friendly && done) jobsFor(n).forEach((j, i) => { j.done = !!done[i]; });
+  }
+}
+
 /** Each neighbor has three jobs a day, picked from the day and her name so they stay put. */
 function jobsFor(n) {
   if (n.jobsDay !== S.dayCount) {

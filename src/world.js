@@ -454,6 +454,11 @@ export function buildWorld(scene) {
     rebuildYard();
     return holeDepth[k] * YARD.step;
   };
+  W.saveHole = () => Array.from(holeDepth);
+  W.loadHole = (cells) => {
+    holeDepth.set(cells.slice(0, holeDepth.length).map((v) => Math.min(YARD.max, v | 0)));
+    rebuildYard();
+  };
   /** Share of the whole yard's dirt that has been dug out, 0..1. */
   W.holeProgress = () => holeDepth.reduce((a, b) => a + b, 0) / (NX * NZ * YARD.max);
 
@@ -890,16 +895,22 @@ export function buildWorld(scene) {
     for (let i = 0; i < pp.count; i++) if (pp.getY(i) > 0.4 && Math.abs(pp.getX(i)) > 0.03) pp.setY(i, 0.41);
     picketGeo.computeVertexNormals();
   }
+  // Fences are built as sections a couple of metres long that can be smashed apart (see fences.js).
+  W.picketGeo = picketGeo;
+  W.picketMat = picketMat;
+  W.fences = [];
   const picketFence = (x0, x1, z, gaps = []) => {
     const open = (x) => gaps.some(([a, b]) => x > a && x < b);
-    for (let x = x0; x <= x1; x += 0.16) {
-      if (open(x)) continue;
-      const p = new THREE.Mesh(picketGeo, picketMat);
-      p.position.set(x, 0.5, z);
-      p.castShadow = true;
-      addS(p);
-    }
     let runStart = null;
+    const all = [];
+    for (let x = x0; x <= x1; x += 0.16) if (!open(x)) all.push(x);
+    const taken = new Set();
+    const section = (a, b) => {
+      const pickets = all.filter((x) => !taken.has(x) && x >= a - 0.1 && x < b + 0.1);
+      pickets.forEach((x) => taken.add(x));
+      collide(a, b, z - 0.08, z + 0.08);
+      W.fences.push({ x0: a, x1: b, z, pickets, collider: W.colliders[W.colliders.length - 1] });
+    };
     for (let x = x0; x <= x1 + 0.2; x += 0.2) {
       const isOpen = open(x) || x > x1;
       if (!isOpen && runStart === null) runStart = x;
@@ -907,8 +918,8 @@ export function buildWorld(scene) {
         const a = runStart;
         const b = Math.min(x - 0.2, x1);
         if (b - a > 0.2) {
-          for (const ry of [0.3, 0.75]) addS(box(b - a, 0.07, 0.05, picketMat, (a + b) / 2, ry, z - 0.04));
-          collide(a, b, z - 0.08, z + 0.08);
+          const n = Math.max(1, Math.round((b - a) / 2.2));
+          for (let k = 0; k < n; k++) section(a + ((b - a) * k) / n, a + ((b - a) * (k + 1)) / n);
         }
         runStart = null;
       }

@@ -11,6 +11,8 @@ import { makeTraffic } from './traffic.js';
 import { makeServices } from './services.js';
 import { makeProps } from './props.js';
 import { makeEggs } from './eggs.js';
+import { makeFences } from './fences.js';
+import { readSave, writeSave, clearSave, loadOnNextStart, takeLoadFlag } from './save.js';
 import { makeTownLights } from './lights.js';
 import { updateWind } from './wind.js';
 import { buildWorld, HOUSE } from './world.js';
@@ -235,9 +237,12 @@ const services = makeServices(scene, world, townLights, traffic, {
     if (Math.random() < 0.5) return;
     UI.toast(`Ben: "${pick(kind === 'tow'
       ? ['The tow truck. Nothing to see here.', 'That car was like that when I found it.', 'Take it away. Far away.']
+      : kind === 'ambulance'
+      ? ['Ambulance. Act natural.', 'He was like that when I got here.', 'I think he is just napping. A deep, permanent nap.', 'Nobody saw anything. I did not see anything.']
       : ['Look at that. Public services. My tax dollars. Well, Dad\'s tax dollars.', 'Union guys. Take your time, fellas.', 'Fix it good. I might need to hit it again.'])}"`);
   },
   explode: (at) => explode(at),
+  hammer: (at) => { if (at.distanceTo(player.pos) < 35) sfx.clank(); },
   burn: (at, k) => {
     if (Math.random() < 0.6 * k + 0.2) spawn(at, (Math.random() - 0.5) * 0.8, 1.5 + Math.random() * 2, (Math.random() - 0.5) * 0.8, Math.random() < 0.5 ? 0xff7a1a : 0xffc040, 0.5 + Math.random() * 0.4, 0.12 + Math.random() * 0.12, -1);
     if (Math.random() < 0.5) spawn(at.clone().setY(at.y + 0.8), (Math.random() - 0.5) * 0.6, 1.2 + Math.random(), (Math.random() - 0.5) * 0.6, 0x3a3836, 1.6 + Math.random(), 0.25 + Math.random() * 0.2, -0.5);
@@ -246,10 +251,13 @@ const services = makeServices(scene, world, townLights, traffic, {
     scored(15);
     UI.toast(`Ben: "${pick(kind === 'tow'
       ? ['Who tows the tow truck?', 'Now THAT needs a tow.', 'The tow truck has been towed. By God.', 'I will not be taking questions.']
+      : kind === 'ambulance'
+      ? ['Who is going to call an ambulance for the ambulance?', 'That is going on my permanent record.', 'In my defence, it was very loud.']
       : ['The council is going to send a strongly worded letter.', 'Budget cuts.', 'Lamp: one. Council: zero.', 'He was on his break anyway.'])}"`);
   },
 });
 for (const v of Object.values(services.fleet)) world.lake.hideInMirror.push(v.root, v.worker.group);
+world.lake.hideInMirror.push(services.stretcher);
 
 // Mailboxes and wheelie bins that go flying.
 const PROP_LINES = {
@@ -278,6 +286,40 @@ const props = makeProps(scene, world, camera, {
   },
 });
 if (import.meta.env.DEV) window.__props = props;
+services.addFixSource(() => props.broken());
+
+// Picket fences that smash apart, and are mended by the same crew.
+const fences = makeFences(scene, world, camera, {
+  smash: (at, power, byBen) => {
+    const wood = [0xf4f2ea, 0xe8e4d8, 0xcfc9b8];
+    for (let i = 0; i < 12; i++) spawn(at, (Math.random() - 0.5) * 5, 1 + Math.random() * 3, (Math.random() - 0.5) * 5, wood[i % 3], 0.6 + Math.random() * 0.5, 0.04 + Math.random() * 0.04, 12);
+    if (at.distanceTo(player.pos) < 60) { sfx.thud(); sfx.clank(); }
+    if (byBen) {
+      scored(1);
+      if (Math.random() < 0.2) UI.toast(`Ben: "${pick(['Good fences make good neighbors. Bad fences make good shortcuts.', 'That fence was mostly decorative.', 'Splinters. Everywhere.', 'I have always wanted to do that.', 'Home improvement.'])}"`);
+    }
+  },
+});
+services.addFixSource(() => fences.broken());
+if (import.meta.env.DEV) window.__fences = fences;
+
+// The ambulance comes for the dead (townsfolk only: the neighbors have their own story).
+services.addPatientSource(() => world.npcs.filter((n) => !n.friendly && n.down && n.down.dead && !n.down.claimed && !n.down.collected && n.down.t > 3).map((n) => ({
+  pos: n.down.com,
+  brokenFor: n.down.age ?? 0,
+  claim: () => { n.down.claimed = true; },
+  unclaim: () => { if (n.down) n.down.claimed = false; },
+  fix: () => { // lifted onto the stretcher
+    if (!n.down) return;
+    n.down.collected = true;
+    n.h.group.visible = false;
+    if (n.down.pool) { scene.remove(n.down.pool); n.down.pool = null; }
+  },
+  release: () => { // driven away: they turn up again later, walking their usual route
+    n.h.group.visible = true;
+    if (n.down) respawn(n);
+  },
+})));
 
 // Easter eggs: hidden gnomes, the Konami code, typed words.
 const eggs = makeEggs({
@@ -927,7 +969,7 @@ function swoon() {
       [0xff3d7f, 0xff6fa5, 0xffa0c4][i % 3], 1.4 + Math.random() * 0.8, 0.09 + Math.random() * 0.06, -0.25, true);
   }
 }
-if (import.meta.env.DEV) window.__ben = { loop: () => loop(), camera, renderer, scene, composer, PROPS, playWoW, S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
+if (import.meta.env.DEV) window.__ben = { loop: () => loop(), camera, renderer, scene, composer, PROPS, playWoW, S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, launch, explode, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
 
 // ---------------- Input ----------------
 const keys = {};
@@ -1338,6 +1380,7 @@ function updateCar(dt) {
   }
   for (const off of [1.6, -1.6]) {
     if (props.hit(car.pos.clone().addScaledVector(fwd, off), 1.1, vel, true, 1.5)) car.speed *= 0.96;
+    if (fences.hit(car.pos.clone().addScaledVector(fwd, off), 1.1, vel, true, 3)) { car.speed *= 0.85; shake = Math.max(shake, 0.2); }
   }
   for (const off of [1.3, -1.3]) {
     const c = car.pos.clone().addScaledVector(fwd, off);
@@ -1484,12 +1527,13 @@ function placeBody(g, com) {
 
 function updateDowned(n, dt) {
   const d = n.down;
+  if (d.collected) return; // in the back of the ambulance
   const g = n.h.group;
   d.t += dt;
   if (d.dead) {
     // The dead are replaced after a while, wherever the body ended up.
     d.age = (d.age ?? 0) + dt;
-    if (d.age > 40 && !n.friendly) { respawn(n); return; }
+    if (d.age > 240 && !n.friendly && !d.claimed) { respawn(n); return; } // if no ambulance ever comes
   }
   if (d.phase === 'air') {
     // Free flight with gravity and tumbling.
@@ -1566,7 +1610,7 @@ function updateDowned(n, dt) {
       d.pool.position.set(d.com.x, world.groundAt(d.com.x, d.com.z) + 0.012, d.com.z);
       const size = 0.25 + 0.75 * (1 - Math.exp(-d.t * 0.5));
       d.pool.scale.set(size, 1, size * 0.85);
-      if (d.t > 25 && !n.friendly) respawn(n);
+
     } else if (d.t > 4) {
       d.phase = 'up';
       d.t = 0;
@@ -1798,6 +1842,7 @@ function explode(at) {
   traffic.blast(at, R);
   services.blast(at, 8);
   props.blast(at, 9);
+  fences.blast(at, 9);
   for (const n of world.npcs) {
     const from = n.down ? n.down.com : n.h.group.position;
     const to = _v.copy(from).sub(at).setY(0);
@@ -2243,7 +2288,7 @@ function cullCrowd() {
   for (const n of world.npcs) {
     const p = n.down ? n.down.com : n.h.group.position;
     const d = (p.x - c.x) ** 2 + (p.z - c.z) ** 2;
-    n.h.group.visible = d < far;
+    n.h.group.visible = d < far && !n.down?.collected; // collected: on the stretcher, under a sheet
     // Shadows only from people close enough for them to show.
     const castNear = d < 32 * 32;
     if (n.castNear !== castNear) {
@@ -2294,6 +2339,7 @@ function loop() {
     services.update(dt, { foot: player.inCar || drowning ? null : player.pos, sedan: car }, camera.position, trafficDark);
     props.update(dt, player.inCar ? car.pos : player.pos, traffic.cars);
     eggs.update(dt);
+    fences.update(dt, traffic.cars);
     updateWeapons(dt);
     chatter(dt);
   }
@@ -2340,6 +2386,10 @@ function loop() {
 UI.initHUD();
 renderHelp(document.getElementById('help'));
 Pause.initPause({
+  save: () => saveGame(true),
+  saveInfo: () => { const d = readSave(); return d ? `Saved ${saveLabel(d)}` : null; },
+  load: () => reloadToSave(),
+  clearSave: () => { leaving = true; clearSave(); },
   apply(st) {
     Audio.setVolumes({ master: st.master, music: st.music, sfx: st.effectsVolume, muted: st.muted });
     sun.castShadow = st.shadows;
@@ -2358,14 +2408,101 @@ Pause.initPause({
     Audio.setPaused(false);
   },
 });
-document.getElementById('startBtn').onclick = () => {
+// ---------------- Saving and loading ----------------
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const saveLabel = (d) => `Day ${d.S.dayCount} · ${DAY_NAMES[d.S.day % 7]} ${G.fmtTime(d.S.minutes)} · $${d.S.money.toFixed(2)}`;
+
+function snapshot() {
+  // In the car he is saved standing beside it; carried things go back where they came from.
+  const side = new THREE.Vector3(-Math.cos(car.heading), 0, Math.sin(car.heading)).multiplyScalar(2.2);
+  const at = player.inCar ? car.pos.clone().add(side) : player.pos;
+  return {
+    ...G.saveState(),
+    player: { x: at.x, z: at.z, heading: player.heading },
+    car: { x: car.pos.x, z: car.pos.z, heading: car.heading },
+    hole: world.saveHole(),
+    grass: world.grass.map((g) => (g.cut ? 1 : 0)).join(''),
+    laundry: world.laundry.visible,
+    trashBag: world.trashBag.visible || player.carrying === 'trash',
+    shovel: world.shovelSpot.toArray(),
+  };
+}
+
+let leaving = false; // reloading to load or start over: don't autosave on the way out
+function canSave() {
+  return started && !leaving && !S.over && !drowning && !player.anim;
+}
+
+function saveGame(quiet = false) {
+  if (!canSave()) return false;
+  const ok = writeSave(snapshot());
+  if (!quiet) UI.toast(ok ? 'Game saved.' : 'Could not save: this browser is not letting the game store anything.', ok ? '' : 'bad');
+  return ok;
+}
+
+function applySave(d) {
+  G.loadState(d);
+  player.pos.set(d.player.x, world.groundAt(d.player.x, d.player.z), d.player.z);
+  player.heading = d.player.heading;
+  car.pos.set(d.car.x, 0, d.car.z);
+  car.heading = car.dir = d.car.heading;
+  car.speed = 0;
+  world.loadHole(d.hole);
+  [...d.grass].forEach((c, i) => {
+    const g = world.grass[i];
+    if (!g) return;
+    g.cut = c === '1';
+    g.mesh.scale.y = g.cut ? 0.12 : 1;
+  });
+  world.laundry.visible = d.laundry;
+  world.trashBag.visible = d.trashBag;
+  world.plantShovel(...d.shovel);
+}
+
+function beginPlay() {
   document.getElementById('title').classList.add('hidden');
   Audio.init();
   started = true;
   grabMouse();
   clock.getDelta();
+}
+
+const titleSave = readSave();
+const continueBtn = document.getElementById('continueBtn');
+if (titleSave) {
+  continueBtn.classList.remove('hidden');
+  continueBtn.textContent = 'Continue';
+  const info = document.getElementById('continueInfo');
+  info.textContent = saveLabel(titleSave);
+  info.classList.remove('hidden');
+  const start = document.getElementById('startBtn');
+  start.textContent = 'Start a New Life';
+  start.classList.add('secondary');
+}
+const continueGame = () => {
+  const d = readSave();
+  if (!d) return;
+  applySave(d);
+  beginPlay();
+  UI.toast(`Welcome back. ${DAY_NAMES[S.day % 7]}, ${G.fmtTime(S.minutes)}. Ben is exactly where you left him. He did not move. He never moves.`);
+};
+continueBtn.onclick = continueGame;
+document.getElementById('startBtn').onclick = () => {
+  beginPlay();
   G.assignChore();
   UI.toast('Sunday, 9 AM. Ben wakes up in his childhood bedroom. Football starts at 1.');
 };
 document.getElementById('restartBtn').onclick = () => location.reload();
+const reloadToSave = () => { leaving = true; loadOnNextStart(); location.reload(); };
+document.getElementById('loadSaveBtn').onclick = reloadToSave;
+// The end screen offers to go back to the last save.
+new MutationObserver(() => {
+  if (S.over) document.getElementById('loadSaveBtn').classList.toggle('hidden', !readSave());
+}).observe(document.getElementById('end'), { attributes: true, attributeFilter: ['class'] });
+if (takeLoadFlag() && titleSave) continueGame();
+
+// Autosave every minute of play, and whenever the tab is hidden or closed.
+setInterval(() => { if (!UI.isBusy() && !Pause.isPaused()) saveGame(true); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(true); });
+window.addEventListener('pagehide', () => saveGame(true));
 loop();

@@ -12,6 +12,8 @@ import { ROADS } from './world.js';
 const { GX, GZ } = ROADS;
 const REPAIR_DELAY = 40; // seconds a lamp lies there before the crew is sent
 const TOW_DELAY = 20; // seconds after a wreck stops burning
+const FIX_DELAY = 45; // seconds a smashed fence or knocked-over bin waits for the crew
+const AMBULANCE_DELAY = 12; // seconds after somebody is killed
 const DRIVE = 9;
 const smooth = THREE.MathUtils.smoothstep;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -98,6 +100,39 @@ function makeTowTruck(M) {
   return { g, wheels: w, beaconY: 2.7, beaconZ: 1.2, halfL: 3.4, halfW: 1.1, hitch: 3.75 };
 }
 
+/** A white box ambulance with a red stripe and a light bar. Front is +z. */
+function makeAmbulance(M) {
+  const g = new THREE.Group();
+  g.add(box(2.1, 2.0, 3.6, M.white, 0, 1.4, -0.9)); // patient box
+  g.add(box(2.0, 1.2, 1.6, M.white, 0, 1.0, 1.75)); // cab
+  g.add(box(1.94, 0.7, 0.9, M.glass, 0, 1.72, 1.35)); // windscreen
+  g.add(box(2.04, 0.5, 1.0, M.glass, 0, 1.75, 1.6)); // side windows
+  g.add(box(2.12, 0.3, 3.62, M.red, 0, 1.1, -0.9), box(2.02, 0.3, 1.62, M.red, 0, 0.95, 1.75)); // stripe
+  for (const sx of [-1, 1]) {
+    // A red cross on each side of the box
+    g.add(box(0.02, 0.7, 0.22, M.red, sx * 1.06, 1.75, -0.9), box(0.02, 0.22, 0.7, M.red, sx * 1.06, 1.75, -0.9));
+  }
+  g.add(box(0.7, 0.22, 0.02, M.red, 0, 1.75, -2.71), box(0.22, 0.7, 0.02, M.red, 0, 1.75, -2.71)); // and on the back doors
+  g.add(box(2.1, 0.22, 0.18, M.dark, 0, 0.5, 2.6), box(2.1, 0.22, 0.18, M.dark, 0, 0.5, -2.72));
+  lightsFor(g, 2.56, 0.95, [-0.75, 0.75], M.head, M.tail, -2.71);
+  const w = wheels(g, [-0.92, 0.92], [1.7, -1.85], 0.42, M.rubber, M.hub);
+  return { g, wheels: w, beaconY: 2.4, beaconZ: 0.6, halfL: 2.75, halfW: 1.08 };
+}
+
+/** The stretcher the paramedic wheels back, with a sheet over whoever is on it. */
+function makeStretcher(M) {
+  const g = new THREE.Group();
+  g.add(box(0.6, 0.08, 1.9, M.white, 0, 0.75, 0.3)); // mattress
+  for (const x of [-0.28, 0.28]) for (const z of [-0.55, 1.15]) g.add(box(0.04, 0.72, 0.04, M.steel, x, 0.36, z));
+  const sheet = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 1.3, 6, 16), M.white);
+  sheet.rotation.x = Math.PI / 2;
+  sheet.scale.set(1.1, 1, 0.55);
+  sheet.position.set(0, 0.88, 0.3);
+  g.add(sheet);
+  g.userData.sheet = sheet;
+  return g;
+}
+
 function makeCone(M) {
   const g = new THREE.Group();
   g.add(box(0.42, 0.04, 0.42, M.dark, 0, 0.02, 0));
@@ -106,9 +141,13 @@ function makeCone(M) {
   return mergeMeshes(g);
 }
 
-function makeWorker() {
+function makeWorker(medic = false) {
   const skins = [0xf1c9a5, 0xe0ac83, 0xc68a62, 0x8d5a3b, 0x6b4428];
-  const h = makeHumanoid({ skin: skins[Math.floor(Math.random() * skins.length)], shirt: 0xff7b1c, pants: 0x2b3a52, hair: 0x3a2a1a, hairStyle: 'short' });
+  const h = makeHumanoid({ skin: skins[Math.floor(Math.random() * skins.length)], shirt: medic ? 0x2f7d5a : 0xff7b1c, pants: medic ? 0x23403a : 0x2b3a52, hair: 0x3a2a1a, hairStyle: 'short' });
+  if (medic) {
+    h.group.visible = false;
+    return h;
+  }
   h.group.updateMatrixWorld(true);
   const top = new THREE.Box3().setFromObject(h.head).max.y;
   const hatMat = mat(0xf2c21a, { roughness: 0.35 });
@@ -206,7 +245,13 @@ export function makeServices(scene, world, lights, traffic, hooks) {
   const fleet = {
     repair: makeVan(M),
     tow: makeTowTruck(M),
+    ambulance: makeAmbulance(M),
   };
+  const stretcher = makeStretcher(M);
+  stretcher.visible = false;
+  scene.add(stretcher);
+  const fixSources = []; // functions returning broken things the crew can mend
+  const patientSources = []; // functions returning bodies the ambulance can collect
   const cones = [makeCone(M), makeCone(M), makeCone(M)];
   for (const c of cones) { c.visible = false; scene.add(c); }
   const beaconMat = (color) => mat(color, { emissive: color, emissiveIntensity: 0 });
@@ -217,7 +262,7 @@ export function makeServices(scene, world, lights, traffic, hooks) {
     root.rotation.order = 'YXZ';
     root.add(body);
     for (const w of v.wheels) root.add(w);
-    v.beacons = [beaconMat(0xffa21a), beaconMat(kind === 'tow' ? 0xffa21a : 0xffa21a)];
+    v.beacons = kind === 'ambulance' ? [beaconMat(0xff2020), beaconMat(0x2050ff)] : [beaconMat(0xffa21a), beaconMat(0xffa21a)];
     v.beacons.forEach((m, i) => {
       const b = box(0.32, 0.16, 0.24, m, (i ? 1 : -1) * 0.45, v.beaconY + 0.08, v.beaconZ);
       root.add(b);
@@ -226,7 +271,7 @@ export function makeServices(scene, world, lights, traffic, hooks) {
     root.visible = false;
     scene.add(root);
     v.root = root;
-    v.worker = makeWorker();
+    v.worker = makeWorker(kind === 'ambulance');
     scene.add(v.worker.group);
     v.light = new THREE.PointLight(0xffa21a, 0, 16, 1.6);
     scene.add(v.light);
@@ -245,8 +290,8 @@ export function makeServices(scene, world, lights, traffic, hooks) {
     const tS = r.s(goal);
     let parkS;
     let parkLat;
-    if (kind === 'repair') {
-      parkS = tS - r.dir * 3.2; // pull up just short of the lamp
+    if (kind === 'repair' || kind === 'ambulance') {
+      parkS = tS - r.dir * 3.2; // pull up just short of it
       parkLat = 2.85;
     } else {
       parkS = tS + r.dir * (v.halfL + 2.3 + 1.4); // in front of the wreck, hitch at its nose
@@ -273,7 +318,7 @@ export function makeServices(scene, world, lights, traffic, hooks) {
   /** Lateral position (right of the street's centre line) at distance s along it. */
   const latAt = (job, s) => {
     const u = (s - job.parkS) * job.r.dir; // < 0 before the stop, > 0 after it
-    if (job.kind === 'repair') {
+    if (job.kind !== 'tow') {
       return 2 + (job.parkLat - 2) * (smooth(u, -16, -3) - smooth(u, 3, 16));
     }
     // Tow truck: swing out round the wreck into the other lane, then tuck in ahead of it.
@@ -342,7 +387,7 @@ export function makeServices(scene, world, lights, traffic, hooks) {
     v.beacons[1].emissiveIntensity = (1 - flash) * 2.5;
     v.light.position.copy(job.pos).setY(job.pos.y + v.beaconY + 0.6);
     v.light.intensity = (job.state === 'drive' || job.state === 'leave' ? 6 : 14) * (0.35 + dark) * (0.4 + flash * 0.6);
-    v.light.color.set(0xffa21a);
+    v.light.color.set(job.kind === 'ambulance' ? (flash ? 0xff2020 : 0x2050ff) : 0xffa21a);
 
     if (job.state === 'drive' || job.state === 'leave') {
       const goalS = job.state === 'drive' ? job.parkS : job.endS;
@@ -379,8 +424,12 @@ export function makeServices(scene, world, lights, traffic, hooks) {
     const f = _v.set(Math.sin(job.heading), 0, Math.cos(job.heading));
     const right = new THREE.Vector3(f.z, 0, -f.x).multiplyScalar(-1); // (-cos h, 0, sin h)
     const door = job.pos.clone().addScaledVector(right, v.halfW + 0.5).addScaledVector(f, v.halfL * 0.45);
+    const isLamp = job.kind === 'repair' && job.target.type !== 'fix';
+    const list = job.target.list; // fix and ambulance jobs: the things to visit, in order
+    const item = list ? list[job.at ?? 0] : null;
     let spot;
-    if (job.kind === 'repair') spot = job.target.pos.clone().addScaledVector(right, -0.9).addScaledVector(f, -0.6);
+    if (isLamp) spot = job.target.pos.clone().addScaledVector(right, -0.9).addScaledVector(f, -0.6);
+    else if (item) spot = item.pos.clone().setY(0).add(_w.copy(job.pos).sub(item.pos).setY(0).normalize().multiplyScalar(job.kind === 'ambulance' ? 1.1 : 0.7));
     else spot = job.pos.clone().addScaledVector(f, -(v.halfL + 0.9)).addScaledVector(right, v.halfW + 0.4);
 
     const walkTo = (to, speed = 1.5) => {
@@ -403,7 +452,8 @@ export function makeServices(scene, world, lights, traffic, hooks) {
           h.group.position.copy(door);
           h.group.visible = true;
           job.state = 'walk';
-          if (job.kind === 'repair') {
+          if (job.kind === 'ambulance') { stretcher.visible = true; stretcher.userData.sheet.visible = false; }
+          if (isLamp) {
             cones.forEach((c, i) => {
               const a = (i - 1) * 1.1;
               c.position.copy(job.target.pos).addScaledVector(right, -Math.cos(a) * 2.2).addScaledVector(f, Math.sin(a) * 2.2);
@@ -418,7 +468,29 @@ export function makeServices(scene, world, lights, traffic, hooks) {
         if (walkTo(spot)) { job.state = 'work'; job.t = 0; }
         break;
       case 'work': {
-        if (job.kind === 'repair') {
+        if (item) {
+          // Mend a fence or stand a bin back up; or, for the ambulance, lift someone onto the stretcher.
+          face(item.pos);
+          if (job.kind === 'ambulance') {
+            h.armR.rotation.x = h.armL.rotation.x = -1.2 + Math.sin(job.t * 3) * 0.1;
+            h.legL.rotation.x = h.legR.rotation.x = -0.5 * smooth(job.t, 0, 0.6);
+            h.kneeL.rotation.x = h.kneeR.rotation.x = 0.9 * smooth(job.t, 0, 0.6);
+          } else {
+            h.armR.rotation.x = -1.7 + Math.abs(Math.sin(job.t * 8)) * 0.9;
+            h.armL.rotation.x = -0.7;
+            if (Math.random() < dt * 5) { hooks.spark(_w.copy(item.pos).setY(0.4), 3, 0xd8c8a0); hooks.hammer?.(item.pos); }
+          }
+          if (job.t > (job.kind === 'ambulance' ? 3 : 2.8)) {
+            item.fix();
+            if (job.kind === 'ambulance') { stretcher.userData.sheet.visible = true; (job.loaded ??= []).push(item); }
+            else item.done = true;
+            h.legL.rotation.x = h.legR.rotation.x = 0;
+            h.kneeL.rotation.x = h.kneeR.rotation.x = 0;
+            job.at = (job.at ?? 0) + 1;
+            job.t = 0;
+            job.state = job.at < list.length && job.kind !== 'ambulance' ? 'walk' : 'back';
+          }
+        } else if (isLamp) {
           const lamp = job.target;
           face(lamp.pos);
           // Weld the base, then the pole swings back upright and the light flickers on.
@@ -471,12 +543,19 @@ export function makeServices(scene, world, lights, traffic, hooks) {
       case 'back':
         if (walkTo(door)) {
           h.group.visible = false;
+          stretcher.visible = false;
           for (const c of cones) c.visible = false;
           job.state = 'leave';
           job.t = 0;
           job.speed = 0;
         }
         break;
+    }
+    // The stretcher rolls along in front of the paramedic.
+    if (job.kind === 'ambulance' && stretcher.visible) {
+      const hr = h.group.rotation.y;
+      stretcher.position.set(h.group.position.x + Math.sin(hr) * 0.75, h.group.position.y, h.group.position.z + Math.cos(hr) * 0.75);
+      stretcher.rotation.y = hr;
     }
     placeVehicle(job, 0);
   };
@@ -507,10 +586,33 @@ export function makeServices(scene, world, lights, traffic, hooks) {
     if (job.kind === 'tow') {
       if (job.hooked) traffic.respawn(job.target, camPos);
       else job.target.claimed = false;
-    } else if (job.target.state !== 'up') job.target.claimed = false;
+    } else if (job.target.list) letGo(job);
+    else if (job.target.state !== 'up') job.target.claimed = false;
+  };
+  /** A fix or ambulance job is over: whatever it didn't get to waits for the next one. */
+  const letGo = (job) => {
+    for (const it of job.target.list) {
+      if (it.done) continue;
+      if (job.loaded?.includes(it)) it.release?.();
+      else it.unclaim();
+    }
+    job.loaded = [];
+    stretcher.visible = false;
   };
 
   for (const v of Object.values(fleet)) traffic.extra.push(v.obstacle, v.tail);
+
+  /** Send a crew to the oldest waiting item, picking up others within `near` metres on the way. */
+  const dispatchList = (kind, sources, delay, near, max) => {
+    const all = sources.flatMap((fn) => fn());
+    const ready = all.filter((i) => i.brokenFor > delay).sort((a, b) => b.brokenFor - a.brokenFor);
+    if (!ready.length) return;
+    const first = ready[0];
+    const list = [first, ...all.filter((i) => i !== first && near && i.pos.distanceTo(first.pos) < near)
+      .sort((a, b) => a.pos.distanceTo(first.pos) - b.pos.distanceTo(first.pos))].slice(0, max);
+    for (const it of list) it.claim();
+    startJob(kind, { type: 'fix', pos: first.pos.clone(), list });
+  };
 
   // ---------------- Blowing them up ----------------
   /** Let go of whatever the job was for: the lamp waits for the next crew, a towed wreck drops. */
@@ -519,7 +621,8 @@ export function makeServices(scene, world, lights, traffic, hooks) {
     t.job = null;
     t.claimed = false;
     for (const c of cones) c.visible = false;
-    if (job.kind === 'repair') {
+    if (t.list) letGo(job);
+    else if (job.kind === 'repair') {
       if (t.state === 'raising') {
         t.state = 'down';
         t.tilt = 1.5;
@@ -633,6 +736,11 @@ export function makeServices(scene, world, lights, traffic, hooks) {
       }
       return hit;
     },
+    /** Things the repair crew should mend: fn() -> [{ pos, brokenFor, claim(), unclaim(), fix() }]. */
+    addFixSource(fn) { fixSources.push(fn); },
+    /** Bodies for the ambulance: fn() -> [{ pos, brokenFor, claim(), unclaim(), fix() (load), release() }]. */
+    addPatientSource(fn) { patientSources.push(fn); },
+    stretcher,
     /** The service vehicle a point is inside (rockets), if any. */
     hitTest(p, r = 0.2) {
       for (const v of Object.values(fleet)) if (inside(v, p, r) && v.job.state !== 'dead') return v;
@@ -708,7 +816,9 @@ export function makeServices(scene, world, lights, traffic, hooks) {
       if (!fleet.repair.job && !fleet.repair.cooldown) {
         const lamp = lamps.filter((l) => l.state === 'down' && !l.claimed && time - l.brokenAt > REPAIR_DELAY).sort((a, b) => a.brokenAt - b.brokenAt)[0];
         if (lamp) startJob('repair', lamp);
+        else dispatchList('repair', fixSources, FIX_DELAY, 14, 6);
       }
+      if (!fleet.ambulance.job && !fleet.ambulance.cooldown) dispatchList('ambulance', patientSources, AMBULANCE_DELAY, 0, 1);
       if (!fleet.tow.job && !fleet.tow.cooldown) {
         const wreck = traffic.cars.find((c) => c.state === 'wreck' && !c.claimed && c.wreckT > TOW_DELAY && c.burnT <= 0.5);
         if (wreck) startJob('tow', wreck);
