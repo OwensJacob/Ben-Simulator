@@ -631,15 +631,37 @@ export function buildWorld(scene) {
     { ax: -160, bx: 150, z: 85.1, speed: 1.7 },
     { ax: -70, bx: 60, z: 94.9, speed: 1.3, male: true },
     { ax: 76, bx: 150, z: -65.1, speed: 1.6 },
+    { ax: -70, bx: 60, z: 5.1, speed: 1.4, male: true },
+    { ax: -60, bx: 50, z: 14.9, speed: 1.7, male: true },
+    { ax: 76, bx: 150, z: 5.1, speed: 1.5, male: true },
+    { ax: -160, bx: -86, z: 5.1, speed: 1.2, male: true },
+    { ax: 76, bx: 150, z: 14.9, speed: 1.8, male: true },
+    { ax: -160, bx: -86, z: -65.1, speed: 1.4 },
+    { ax: -160, bx: -86, z: -74.9, speed: 1.6, male: true },
+    { ax: -70, bx: 60, z: -74.9, speed: 1.3 },
+    { ax: -70, bx: 60, z: -65.1, speed: 1.8 },
+    { ax: 76, bx: 150, z: -74.9, speed: 1.5, male: true },
+    { ax: -160, bx: -86, z: 85.1, speed: 1.3, male: true },
+    { ax: -160, bx: -86, z: 94.9, speed: 1.5 },
+    { ax: -70, bx: 60, z: 85.1, speed: 1.6, male: true },
+    { ax: -70, bx: 60, z: 94.9, speed: 1.4 },
+    { ax: 76, bx: 150, z: 85.1, speed: 1.7, male: true },
+    { ax: 76, bx: 150, z: 94.9, speed: 1.2 },
+    { ax: -160, bx: 150, z: 14.9, speed: 2.0, male: true },
+    { ax: -160, bx: 150, z: -74.9, speed: 1.9 },
   ];
   const menLooks = [
     { shirt: 0x2f6f4a, pants: 0x30343c, hair: 0x2a2018, skin: 0xd9a47c, hairStyle: 'short', shortSleeves: true },
     { shirt: 0xa8452c, pants: 0x4a5a78, hair: 0x8a6a40, skin: 0xf0c8a8, hairStyle: 'receding', belly: true },
     { shirt: 0x3a4a8a, pants: 0x5a5046, hair: 0x111111, skin: 0x8d5a3b, hairStyle: 'short', glasses: true },
+    { shirt: 0xd8d8d8, pants: 0x2a2a30, hair: 0x9a9a9a, skin: 0xe8b894, hairStyle: 'receding', glasses: true },
+    { shirt: 0xc9a227, pants: 0x3a3f52, hair: 0x5a3a1a, skin: 0xc68a62, hairStyle: 'short', shortSleeves: true, belly: true },
+    { shirt: 0x202020, pants: 0x6b6f7a, hair: 0xd9b36b, skin: 0xf3d0b5, hairStyle: 'short' },
+    { shirt: 0x7a2f8a, pants: 0x2f3a2a, hair: 0x111111, skin: 0x6b4428, hairStyle: 'short', shortSleeves: true },
   ];
   extraRoutes.forEach((r, i) => {
     const look = r.male
-      ? menLooks[i % menLooks.length]
+      ? menLooks[(i * 3) % menLooks.length]
       : { ...outfits[(i * 2 + 1) % outfits.length], pants: outfits[(i * 2 + 1) % outfits.length].skin, hairStyle: 'long', eyes: 0x4a3020, width: 0.88 };
     const h = makeHumanoid(look);
     h.group.position.set(r.ax + (r.bx - r.ax) * ((i * 0.29 + 0.1) % 1), 0, r.z);

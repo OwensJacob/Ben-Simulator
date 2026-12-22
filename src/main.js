@@ -960,6 +960,7 @@ function launch(n, vel, spin = new THREE.Vector3(), lethal = false) {
     spin: spin.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(6)),
     joints: d ? d.joints : ragdollJoints(n.h),
     dead: lethal || !!(d && d.dead),
+    age: d ? d.age : 0,
     pool: d ? d.pool : null,
   };
   if (lethal) bleed(n.down.com, vel, 16);
@@ -1041,6 +1042,11 @@ function updateDowned(n, dt) {
   const d = n.down;
   const g = n.h.group;
   d.t += dt;
+  if (d.dead) {
+    // The dead are replaced after a while, wherever the body ended up.
+    d.age = (d.age ?? 0) + dt;
+    if (d.age > 40) { respawn(n); return; }
+  }
   if (d.phase === 'air') {
     // Free flight with gravity and tumbling.
     d.vel.y -= 22 * dt;
@@ -1116,7 +1122,7 @@ function updateDowned(n, dt) {
       d.pool.position.set(d.com.x, world.groundAt(d.com.x, d.com.z) + 0.012, d.com.z);
       const size = 0.25 + 0.75 * (1 - Math.exp(-d.t * 0.5));
       d.pool.scale.set(size, 1, size * 0.85);
-      if (d.t > 45) respawn(n);
+      if (d.t > 25) respawn(n);
     } else if (d.t > 4) {
       d.phase = 'up';
       d.t = 0;
@@ -1141,7 +1147,7 @@ function updateDowned(n, dt) {
         ? pick(["Ben?! ...I'm okay! I think!", 'Ow... Ben, you really need to slow down~'])
         : pick(["HEY! Watch where you're going!", 'I am calling your MOTHER!', 'Nice driving, genius!', 'That is a BLUE SEDAN. I will remember it.']);
       if (n.friendly) UI.toast(`${n.name}: "${line}"`);
-      else if (!UI.say(n.anchor, line)) UI.toast(`Woman: "${line}"`, 'bad');
+      else if (!UI.say(n.anchor, line)) UI.toast(`${n.male ? 'Guy' : 'Woman'}: "${n.male ? pick(['Dude! What the heck!', 'You hit me with your CAR, man!', 'I got your plate, buddy!', 'Not cool, bro. Not cool.']) : line}"`, 'bad');
     }
   }
 }
@@ -1436,6 +1442,13 @@ function updateNPCs(dt) {
         swoon();
         UI.toast(`${n.name}: "${pick(['Ben! Good morning~!', 'Oh, hi Ben! Nice weather, huh?', 'Hey neighbor! How\'s the computer stuff going?', 'Ben! I was hoping I\'d see you today!'])}"`);
         UI.toast(`Ben: "${Math.random() < 0.2 ? `(One day I will tell ${n.name}. Not today. But one day.)` : line('smitten')}"`);
+      }
+      continue;
+    }
+    if (n.male) {
+      if (!player.inCar && d < 3.5 && n.waveCd <= 0) {
+        n.waveCd = 30;
+        if (Math.random() < 0.5) UI.toast(`Guy: "${pick(['Hey man.', "'Sup.", 'Morning.', 'How about that game?', 'Nice sedan, bro.', 'Go team.'])}"`);
       }
       continue;
     }
