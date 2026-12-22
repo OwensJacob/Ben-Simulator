@@ -24,6 +24,22 @@ import * as Pause from './pause.js';
 import { line } from './lines.js';
 import { renderHelp } from './keys.js';
 
+// ---------------- Loading screen ----------------
+// The bar lives in index.html (it is up before this code has even downloaded). Between the big
+// steps here we report progress and let the page draw it. The fractions follow how long each
+// step takes: building the town is most of it, then the traffic and the first two frames.
+// Yield with a message rather than waiting for an animation frame: the page still gets to draw
+// the bar in between, and loading keeps going if the tab is in the background (where frames stop).
+const yieldChannel = new MessageChannel();
+const yieldQueue = [];
+yieldChannel.port1.onmessage = () => yieldQueue.shift()?.();
+const yieldToPage = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((r) => { yieldQueue.push(r); yieldChannel.port2.postMessage(0); }));
+const loadStage = (p, text) => {
+  window.BenLoading?.set(p, text);
+  return yieldToPage();
+};
+await loadStage(0.07, 'Setting up the lights and the sky…');
+
 const { sfx } = Audio;
 
 const { S } = G;
@@ -153,7 +169,9 @@ const SUN_WARM = new THREE.Color(0xff9a55);
 const SUN_WHITE = new THREE.Color(0xfff4e2);
 const MOON_BLUE = new THREE.Color(0x9db8ff);
 
-const world = buildWorld(scene);
+await loadStage(0.11, 'Building the town…');
+const world = await buildWorld(scene, (k, text) => loadStage(0.11 + k * 0.56, text));
+await loadStage(0.67, 'Starting up the traffic…');
 
 // Lights that come on after dark: the lamps inside the house...
 const nightLights = [];
@@ -264,6 +282,7 @@ const PROP_LINES = {
   mailbox: ['Mailbox down. That is a federal offence. Probably.', 'You have got mail. Everywhere.', 'Nobody sends letters anymore anyway.', 'Return to sender.', 'That is what you get for being so close to the road.'],
   bin: ['Bin day came early.', 'Somebody call the council.', 'I did the recycling. You are welcome.', 'Trash goes in the bin. Bin goes in the road.', 'Mom is going to make me pick that up.'],
 };
+await loadStage(0.75, 'Putting out the bins…');
 const props = makeProps(scene, world, camera, {
   hit: (p, byBen, power, first) => {
     if (p.pos.distanceTo(player.pos) < 60) {
@@ -2395,8 +2414,16 @@ function seatDriver() {
 const clock = new THREE.Clock();
 let hudT = 0;
 const crosshair = document.getElementById('crosshair');
+let bootFrames = 0;
 function loop() {
   requestAnimationFrame(loop);
+  // The first two frames are slow (shadow maps, reflections, the sky's lighting): the loading
+  // screen stays up for them and goes once the third begins.
+  if (bootFrames < 3) {
+    bootFrames++;
+    if (bootFrames === 3) window.BenLoading?.done();
+    else window.BenLoading?.set(bootFrames === 1 ? 0.88 : 0.95, 'Drawing the first frame…');
+  }
   const dt = Math.min(clock.getDelta(), 0.05);
   if (started && !S.over && !UI.isBusy() && !Pause.isPaused()) {
     G.tick(dt);
@@ -2574,4 +2601,12 @@ if (takeLoadFlag() && titleSave) continueGame();
 setInterval(() => { if (!UI.isBusy() && !Pause.isPaused()) saveGame(true); }, 60000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(true); });
 window.addEventListener('pagehide', () => saveGame(true));
+// Compile every shader now, behind the loading screen, rather than in a stutter on the first frames.
+await loadStage(0.77, 'Warming up the graphics…');
+try {
+  await renderer.compileAsync(scene, camera);
+} catch {
+  // Older browsers: the shaders just compile on the first frame instead.
+}
+await loadStage(0.82, 'Waking Ben up…');
 loop();

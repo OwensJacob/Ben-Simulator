@@ -128,9 +128,76 @@
     #endStats b { display: block; font-size: 22px; color: #ffd23c; }
     #endStats span { font-size: 11px; opacity: 0.7; line-height: 1.3; display: block; }
     .controls { font-size: 13px !important; opacity: 0.6 !important; }
+
+    /* Loading screen: on top of everything until the town is built and the shaders are ready. */
+    #loading { z-index: 100; transition: opacity 0.6s; background: radial-gradient(circle at 50% 40%, #1f2d5c, #05070d 75%); }
+    #loading.done { opacity: 0; pointer-events: none; }
+    #loading .load-box { width: min(620px, 88vw); }
+    #loading h1 { font-size: clamp(40px, 8vw, 88px); white-space: nowrap; }
+    .load-track { height: 18px; margin: 28px 0 12px; border-radius: 9px; background: rgba(255,255,255,0.12); overflow: hidden; box-shadow: inset 0 2px 6px rgba(0,0,0,0.5); }
+    .load-fill { height: 100%; width: 0%; border-radius: 9px; background: linear-gradient(90deg, #ffd23c, #ff9f3c); box-shadow: 0 0 14px rgba(255, 210, 60, 0.6); transition: width 0.2s linear; }
+    .load-row { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; }
+    #loadStep { opacity: 0.85; text-align: left; }
+    #loadPct { font-weight: 800; color: #ffd23c; font-variant-numeric: tabular-nums; }
+    #loadQuip { margin-top: 18px !important; font-style: italic; font-size: 14px !important; opacity: 0.6 !important; min-height: 1.5em; }
   </style>
 </head>
 <body>
+  <div id="loading" class="screen">
+    <div class="load-box">
+      <h1>BEN SIMULATOR</h1>
+      <div class="load-track"><div class="load-fill" id="loadFill"></div></div>
+      <div class="load-row"><span id="loadStep">Downloading Ben…</span><span id="loadPct">0%</span></div>
+      <p id="loadQuip"></p>
+    </div>
+  </div>
+  <script>
+    // The loading bar, before any game code has arrived. While the code downloads it creeps
+    // toward 7%; after that the game reports real progress with BenLoading.set(fraction, step).
+    (function () {
+      var fill = document.getElementById('loadFill');
+      var pct = document.getElementById('loadPct');
+      var step = document.getElementById('loadStep');
+      var quip = document.getElementById('loadQuip');
+      var QUIPS = [
+        'Ben is pressing snooze.',
+        'Locating the TV remote.',
+        'Mom is knocking on the door.',
+        'Warming up the leftover burrito.',
+        'Ben is looking for his other sock.',
+        'Reheating yesterday\'s Baja Blast.',
+        'Asking Mom where the car keys are.',
+        'Ben is pretending to be asleep.',
+      ];
+      var shown = 0, real = 0, t0 = Date.now(), qi = Math.floor(Math.random() * QUIPS.length);
+      function draw() {
+        var p = Math.max(real, 0.07 * (1 - Math.exp(-(Date.now() - t0) / 1500)));
+        if (p > shown) shown = p;
+        fill.style.width = (shown * 100).toFixed(1) + '%';
+        pct.textContent = Math.round(shown * 100) + '%';
+      }
+      function nextQuip() { quip.textContent = QUIPS[qi++ % QUIPS.length]; }
+      nextQuip();
+      var timer = setInterval(draw, 100);
+      var quips = setInterval(nextQuip, 2200);
+      window.BenLoading = {
+        set: function (p, text) { real = Math.min(1, p); if (text) step.textContent = text; draw(); },
+        done: function () {
+          real = 1; step.textContent = 'Ready.'; draw();
+          clearInterval(timer); clearInterval(quips);
+          var el = document.getElementById('loading');
+          setTimeout(function () { el.classList.add('done'); }, 250);
+          setTimeout(function () { el.remove(); }, 1000);
+        },
+        fail: function (msg) {
+          clearInterval(timer); clearInterval(quips);
+          step.textContent = 'Something went wrong loading the game.';
+          quip.textContent = msg || 'Try reloading the page.';
+        },
+      };
+      window.addEventListener('error', function (e) { if (document.getElementById('loading')) window.BenLoading.fail(e.message); });
+    })();
+  </script>
   <div id="app"></div>
 
   <div id="stats" class="panel">

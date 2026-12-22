@@ -290,7 +290,18 @@ function shopWindowMat() {
   return m;
 }
 
-export function buildWorld(scene) {
+/**
+ * Build the whole town. `progress(done, text)` is awaited between the big pieces (done runs 0..1)
+ * so the loading screen can redraw its bar.
+ */
+export async function buildWorld(scene, progress = async () => {}) {
+  // Long loops report in too, but only every tenth of a second or so: redrawing costs time.
+  let lastBreath = performance.now();
+  const breathe = async (k, text) => {
+    if (performance.now() - lastBreath < 100) return;
+    await progress(k, text);
+    lastBreath = performance.now();
+  };
   const W = {
     colliders: [],
     slabs: [],
@@ -338,6 +349,7 @@ export function buildWorld(scene) {
     return add(mesh);
   };
 
+  await progress(0.0, 'Laying the roads…');
   // ---- Ground, road, sidewalks ----
   // The back yard is cut out of the ground and built from 1 m cells instead, because Ben digs
   // there. Each cell can go down in half-metre steps to 8 m.
@@ -509,6 +521,7 @@ export function buildWorld(scene) {
   slab(box(6, 0.05, 10.4, concrete, 15, 0.025, -0.8)); // driveway
   slab(box(2, 0.05, 10.4, concrete, 0, 0.025, -0.8)); // front walk
 
+  await progress(0.055, "Building Mom and Dad's house…");
   // ---- Parents' house ----
   const woodDark = pbr('wood', { color: 0x5c4630 });
   slab(box(20, 0.1, 14, pbr('woodfloor'), 0, 0.05, -13));
@@ -628,6 +641,7 @@ export function buildWorld(scene) {
   add(box(0.3, 1.8, 0.6, woodDark, -9.7, 0.9, -15.2)); // shelf, back flat against the wall and facing into the room
   for (let i = 0; i < 3; i++) add(box(0.28, 0.03, 0.5, woodDark, -9.54, 0.4 + i * 0.55, -15.2));
 
+  await progress(0.13, 'Plumbing the bathroom…');
   // ---- Bathroom (x -10..-6, z -12..-6) ----
   slab(box(3.7, 0.02, 5.7, pbr('tile'), -8, 0.11, -9));
   const porcelain = new THREE.MeshPhysicalMaterial({ color: 0xf7f7f4, roughness: 0.15, clearcoat: 1 });
@@ -823,6 +837,7 @@ export function buildWorld(scene) {
     W.roof.visible = !inside;
   };
 
+  await progress(0.165, "Building the neighbours' houses…");
   // ---- Shared house parts ----
   const trim = mat(0xf6f4ee, { roughness: 0.55 });
   const footingMat = pbr('block', { color: 0x8f8b84 });
@@ -945,6 +960,7 @@ export function buildWorld(scene) {
     reserved.push([x - 2.5, x + 2.5, z - 2.5, z + 2.5]);
   };
 
+  await progress(0.185, "Building the neighbours' houses…");
   // ---- Neighbors ----
   for (const [x, color] of [[-34, 0xc9d6df], [34, 0xe3c9a8]]) {
     solid(box(14, 3.4, 11, pbr('siding', { color }), x, 1.7, -12), 14, 11);
@@ -985,6 +1001,7 @@ export function buildWorld(scene) {
     prop('bin', x - 1.7, 4.1);
   }
 
+  await progress(0.195, 'Opening the shops…');
   // ---- Businesses across the street ----
   const shopGlass = shopWindowMat();
   W.windowMats.push(shopGlass);
@@ -1109,9 +1126,15 @@ export function buildWorld(scene) {
     }
   };
   const rowsX = { a: [-152, -130, -108], b: [-60, -38, -16, 6, 28, 50], c: [88, 110, 132] };
-  for (const x of [...rowsX.a, ...rowsX.c, -60, 56]) house(x, -8, 1); // facing Ben's street
-  for (const x of [...rowsX.a, ...rowsX.b, ...rowsX.c]) house(x, -52, -1); // facing the north street
-  for (const x of [...rowsX.a, ...rowsX.b, ...rowsX.c]) house(x, 72, 1); // facing the south street
+  const lots = [
+    ...[...rowsX.a, ...rowsX.c, -60, 56].map((x) => [x, -8, 1]), // facing Ben's street
+    ...[...rowsX.a, ...rowsX.b, ...rowsX.c].map((x) => [x, -52, -1]), // facing the north street
+    ...[...rowsX.a, ...rowsX.b, ...rowsX.c].map((x) => [x, 72, 1]), // facing the south street
+  ];
+  for (let i = 0; i < lots.length; i++) {
+    house(...lots[i]);
+    await breathe(0.2 + (0.22 * (i + 1)) / lots.length, 'Building the rest of the street…');
+  }
   shop({ cx: -150, cz: 25, w: 12, d: 10, h: 5, wallColor: 0xe8d0b0, accent: 0xb5332a, text: 'PIZZA', fg: '#ffffff', surface: 'stucco' });
   shop({ cx: -126, cz: 25, w: 14, d: 10, h: 5, wallColor: 0xd5e2ea, accent: 0x2a7f9e, text: 'LAUNDROMAT', fg: '#ffffff' });
   shop({ cx: -100, cz: 26, w: 14, d: 12, h: 6, wallColor: 0x9a9a9a, accent: 0x1f1f1f, text: 'IRON GYM', fg: '#ff5a36' });
@@ -1119,6 +1142,7 @@ export function buildWorld(scene) {
   shop({ cx: 114, cz: 25, w: 12, d: 10, h: 5, wallColor: 0xcbb294, accent: 0x5a3a22, text: 'COFFEE', fg: '#ffffff' });
   shop({ cx: 138, cz: 25, w: 14, d: 10, h: 5, wallColor: 0x4a4a68, accent: 0xb02c8f, text: 'ARCADE', fg: '#7ff0ff' });
 
+  await progress(0.43, 'Raising the mountains and filling the lake…');
   // ---- The edge of town: mountains to the north, woods east and west, a lake to the south ----
   // Ben never gets past them (see EDGE in main.js); that would be too far from home.
   {
@@ -1350,6 +1374,7 @@ export function buildWorld(scene) {
   W.spots.coffee = new THREE.Vector3(114, 0, 18.6);
   W.spots.arcade = new THREE.Vector3(138, 0, 18.6);
 
+  await progress(0.5, 'Planting trees and putting up lamps…');
   // ---- Trees & street lamps ----
   const trees = [[-16, -6], [-20, 2], [-24, -18], [20, -18], [24, 1], [-46, -2], [-70, -24], [46, -2], [60, -24], [-30, 36], [4, 40], [30, 40], [-68, 34], [60, 40], [-5, -26], [12, -28]];
   for (const zz of [-30, 46]) {
@@ -1434,6 +1459,7 @@ export function buildWorld(scene) {
     });
   }
 
+  await progress(0.55, 'Sending the townsfolk out for a walk…');
   // ---- Women walking around (Ben's natural predators) ----
   const outfits = [
     { dress: 0xd94f70, shirt: 0xf2f2f2, hair: 0x2a1a10, skin: 0xe8b894 },
@@ -1504,6 +1530,7 @@ export function buildWorld(scene) {
     W.npcs.push({ h, ...r, dir: i % 2 ? 1 : -1, walkT: i * 1.3, waveCd: 0 });
   });
 
+  await progress(0.67, 'Sending the townsfolk out for a walk…');
   // ---- The neighbors: Hana and Yuki, who Ben is hopelessly (and silently) in love with ----
   const neighbors = [
     { name: 'Hana', x: -31.6, look: { hair: 0xff8fc4, eyes: 0x3fb7c9, dress: 0x7fd8c0, shirt: 0xffffff, skin: 0xfbe0cf, hairStyle: 'twintails', ribbon: 0xffe066 } },
@@ -1516,6 +1543,7 @@ export function buildWorld(scene) {
     W.npcs.push({ h, ax: nb.x, bx: nb.x, z: -2.5, speed: 0, dir: 1, walkT: 0, waveCd: 0, friendly: true, name: nb.name, chatAt: -999 });
   }
 
+  await progress(0.68, 'Growing the grass…');
   // ---- Grass tufts scattered over every lawn and verge, swaying in the wind ----
   {
     const blade = (a, lean, hgt) => {
@@ -1596,7 +1624,8 @@ export function buildWorld(scene) {
   }
 
   for (const n of W.npcs) W.lake.hideInMirror.push(n.h.group);
-  bakeStatic(statics, scene);
+  await progress(0.71, 'Tidying up the town…');
+  await bakeStatic(statics, scene, (f) => breathe(0.71 + 0.29 * f, 'Tidying up the town…'));
 
   /** Night lighting: porch lights, street lamps and windows, which go dark at their own bedtimes. */
   W.updateNight = (dark, hour) => {

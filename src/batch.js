@@ -36,13 +36,17 @@ function normalise(geo, matrix, withColor) {
  * Merge every mesh under `root` (single-material, non-instanced) into one mesh per material
  * and add the results to `scene`. Anything that cannot be merged is moved over as it is.
  */
-export function bakeStatic(root, scene) {
+export async function bakeStatic(root, scene, progress = async () => {}) {
   root.updateMatrixWorld(true);
   const buckets = new Map();
   const leftovers = [];
-  root.traverse((o) => {
-    if (!o.isMesh) return;
-    if (o.isInstancedMesh || Array.isArray(o.material) || o.material.userData.noBatch) { leftovers.push(o); return; }
+  const meshes = [];
+  root.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  // Two passes over the meshes (gather, then merge): progress runs 0..0.6 for the first, on to 1 for the second.
+  for (let i = 0; i < meshes.length; i++) {
+    const o = meshes[i];
+    if (i % 50 === 0) await progress((0.6 * i) / meshes.length);
+    if (o.isInstancedMesh || Array.isArray(o.material) || o.material.userData.noBatch) { leftovers.push(o); continue; }
     // Bucketed by 160 m cells as well, so whole streets still drop out when they are off screen.
     const p = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
     const key = `${signature(o.material)}#${Math.floor(p.x / 160)},${Math.floor(p.z / 160)}`;
@@ -51,9 +55,12 @@ export function bakeStatic(root, scene) {
     b.geos.push(normalise(o.geometry, o.matrixWorld, !!o.material.vertexColors));
     b.cast ||= o.castShadow;
     b.receive ||= o.receiveShadow;
-  });
+  }
   const out = [];
-  for (const b of buckets.values()) {
+  const all = [...buckets.values()];
+  for (let i = 0; i < all.length; i++) {
+    const b = all[i];
+    if (i % 4 === 0) await progress(0.6 + (0.4 * i) / all.length);
     const geo = mergeGeometries(b.geos, false);
     for (const g of b.geos) g.dispose();
     if (!geo) continue;
