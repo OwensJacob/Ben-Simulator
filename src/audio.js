@@ -253,5 +253,13 @@ export const sfx = {
   key: () => noise(0.025, { vol: 0.07, filter: 'bandpass', freq: 2400 + Math.random() * 1200, q: 2 }),
   loot: () => [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.3, { type: 'triangle', vol: 0.08, delay: i * 0.07 })),
   heart: () => [659, 880, 1319].forEach((f, i) => tone(f, 0.35, { vol: 0.07, delay: i * 0.09 })),
+  yelp: () => { tone(500, 0.35, { type: 'sawtooth', vol: 0.07, slideTo: 1300 }); tone(1300, 0.4, { type: 'sawtooth', vol: 0.05, slideTo: 700, delay: 0.33 }); },
+  thud: () => { noise(0.18, { vol: 0.28, filter: 'lowpass', freq: 350 }); tone(90, 0.2, { vol: 0.25, slideTo: 45 }); },
+  jump: () => { tone(220, 0.22, { vol: 0.09, slideTo: 520 }); noise(0.15, { vol: 0.05, filter: 'bandpass', freq: 900, slideTo: 2200 }); },
+  shot: () => { noise(0.16, { vol: 0.4, filter: 'bandpass', freq: 1800, q: 0.6, slideTo: 300 }); tone(160, 0.12, { vol: 0.3, slideTo: 50 }); },
+  shotgun: () => { noise(0.32, { vol: 0.55, filter: 'lowpass', freq: 2600, slideTo: 200 }); tone(110, 0.22, { vol: 0.4, slideTo: 38 }); },
+  whoosh: () => { noise(0.9, { vol: 0.3, filter: 'bandpass', freq: 500, q: 0.7, slideTo: 2600, attack: 0.03 }); tone(90, 0.3, { vol: 0.25, slideTo: 40 }); },
+  boom: () => { noise(1.4, { vol: 0.7, filter: 'lowpass', freq: 900, slideTo: 60 }); tone(70, 0.9, { vol: 0.55, slideTo: 24 }); noise(0.25, { vol: 0.4, filter: 'highpass', freq: 2500 }); },
+  holster: () => noise(0.08, { vol: 0.12, filter: 'bandpass', freq: 1400, q: 1.5 }),
   gameOver: () => [392, 370, 349, 262].forEach((f, i) => tone(f, 0.5, { type: 'triangle', vol: 0.1, delay: i * 0.3 })),
 };

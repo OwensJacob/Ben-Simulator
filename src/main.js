@@ -6,11 +6,12 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld, HOUSE } from './world.js';
-import { makeBen, animateWalk, animateRun, makeBeerBottle, makeFood } from './models.js';
+import { makeBen, animateWalk, animateRun, makeWeapon, makeRocket, makeBeerBottle, makeFood } from './models.js';
 import * as UI from './ui.js';
 import * as G from './game.js';
 import * as Audio from './audio.js';
 import * as Pause from './pause.js';
+import { line } from './lines.js';
 
 const { sfx } = Audio;
 
@@ -136,6 +137,19 @@ const player = {
 };
 const car = { pos: new THREE.Vector3(15, 0, 0.5), heading: 0, speed: 0, bumpCd: 0 };
 
+// Jumping (Space, on foot). Ben is not built for it.
+const JUMP_SPEED = 5.2;
+const GRAVITY = 17;
+let kneeGrumbleCd = 0;
+function jump() {
+  if (player.air > 0 || player.vy > 0 || player.carrying || player.anim || player.inCar) return;
+  if (S.energy <= 3) { UI.toast('Ben: "Too tired to leave the ground."'); return; }
+  player.vy = JUMP_SPEED;
+  player.air = 0.001;
+  G.addStat('energy', -1.2);
+  sfx.jump();
+}
+
 function carry(kind) {
   player.carrying = kind;
   if (kind === 'mower') {
@@ -144,13 +158,13 @@ function carry(kind) {
     player.lean = 0;
     player.anim = { t: 0, update: updatePullStart, pulls: 0 };
     placeMower(0, false);
-    UI.toast('Ben: "Fine. FINE."');
+    UI.toast(`Ben: "${line('mowerStart')}"`);
   } else if (kind === 'laundry') {
     world.laundry.visible = false;
     world.carriedLaundry.visible = true;
     ben.group.add(world.carriedLaundry);
     world.carriedLaundry.position.set(0.1, 1.05, 0.3);
-    UI.toast('Ben: "The floor IS a shelf. It\'s just a big one."');
+    UI.toast(`Ben: "${line('laundry')}"`);
   } else {
     world.trashBag.visible = true;
     ben.armR.add(world.trashBag);
@@ -318,7 +332,8 @@ function enterCar() {
   player.inCar = true;
   sfx.door();
   ben.group.visible = false;
-  UI.toast('Ben gets into the blue sedan. W/S to drive, A/D to steer, Space to brake, E to get out.');
+  if (!enterCar.shown) { enterCar.shown = true; UI.toast('Ben gets into the blue sedan. W/S to drive, A/D to steer, Space to brake, E to get out.'); }
+  else if (Math.random() < 0.5) UI.toast(`Ben: "${line('carIn')}"`);
 }
 
 function exitCar() {
@@ -648,7 +663,7 @@ function playWoW(onDone) {
   });
 }
 
-G.init({ swoon, world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat, shower, poop, playWoW });
+G.init({ equip, swoon, world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat, shower, poop, playWoW });
 const interactables = G.buildInteractables();
 
 // Speech-bubble anchors: a point just above each character's head.
@@ -687,10 +702,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (Pause.isPaused()) return;
-  if (e.code === 'KeyF') {
-    Pause.set('effects', !settings.effects);
-    UI.toast(settings.effects ? 'Graphics effects on' : 'Graphics effects off (F to turn back on)');
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (!e.repeat && !UI.isBusy()) jump();
   }
+  if (e.code === 'KeyQ' && !e.repeat) cycleWeapon();
+  if (e.code === 'KeyF') fire();
   if (e.code === 'KeyM') {
     Pause.set('muted', !settings.muted);
     UI.toast(settings.muted ? 'Sound off (M to turn back on)' : 'Sound on');
@@ -776,7 +793,7 @@ function updateOnFoot(dt) {
     speed = 6.5;
     G.addStat('energy', -0.8 * dt);
     jogGrumbleCd -= dt;
-    if (jogGrumbleCd <= 0) { jogGrumbleCd = 8; UI.toast('Ben: "Running. Gross."'); }
+    if (jogGrumbleCd <= 0) { jogGrumbleCd = 9; UI.toast(`Ben: "${line('jog')}"`); }
   }
   if (player.carrying === 'mower') speed = S.upgrades.mower ? 4 : 2.6;
   if (player.carrying === 'trash') speed = 3;
@@ -831,6 +848,31 @@ function updateOnFoot(dt) {
   if (player.carrying) G.labor(dt, player.carrying);
 
   ben.group.position.copy(player.pos);
+  // Jumping: rise and fall under gravity, arms thrown up and knees tucked while airborne.
+  if (player.air > 0) {
+    player.vy -= GRAVITY * dt;
+    player.air += player.vy * dt;
+    if (player.air <= 0) {
+      player.air = 0;
+      player.vy = 0;
+      sfx.step();
+      sfx.thud();
+      kneeGrumbleCd -= 1;
+      if (kneeGrumbleCd <= 0) { kneeGrumbleCd = 4; UI.toast(`Ben: "${line('land')}"`); }
+    }
+    const k = Math.min(1, player.air / 0.25);
+    const rising = player.vy > 0 ? 1 : 0.5;
+    ben.legL.rotation.x += (-0.75 - ben.legL.rotation.x) * k * 0.8;
+    ben.legR.rotation.x += (-0.45 - ben.legR.rotation.x) * k * 0.8;
+    ben.kneeL.rotation.x += (1.3 - ben.kneeL.rotation.x) * k * 0.8;
+    ben.kneeR.rotation.x += (1.0 - ben.kneeR.rotation.x) * k * 0.8;
+    ben.armL.rotation.x += (-2.5 * rising - ben.armL.rotation.x) * k;
+    ben.armR.rotation.x += (-2.5 * rising - ben.armR.rotation.x) * k;
+    ben.elbowL.rotation.x += (-0.5 - ben.elbowL.rotation.x) * k;
+    ben.elbowR.rotation.x += (-0.5 - ben.elbowR.rotation.x) * k;
+    ben.group.position.y += player.air;
+  }
+  poseWeapon();
   // Running: lean forward, bounce on each footfall and roll the shoulders a little.
   const stride = Math.sin(player.walkT);
   ben.group.rotation.set(player.carrying === 'mower' ? player.lean : 0.2 * player.run, player.heading, stride * 0.05 * player.run);
@@ -866,7 +908,7 @@ function updateCar(dt) {
       car.bumpCd = 4;
       sfx.bump();
       G.addStat('stress', 6);
-      UI.toast(pick(['Ben: "Who put that there?!"', "Ben's insurance premium just went up.", 'Ben: "Dad is going to notice that dent."']), 'bad');
+      UI.toast(`Ben: "${line('crash')}"`, 'bad');
     }
     car.speed *= 0.3;
   }
@@ -877,13 +919,418 @@ function updateCar(dt) {
 }
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
+/** Throw a pedestrian into ragdoll flight with the given velocity and tumble. Works on one already down. */
+function launch(n, vel, spin = new THREE.Vector3()) {
+  const g = n.h.group;
+  const d = n.down;
+  if (!d) animateWalk(n.h, 0, 0);
+  n.down = {
+    phase: 'air', t: 0, bounces: 0,
+    com: d ? d.com : g.position.clone().setY(g.position.y + COM_H), // the body tumbles about its middle, not its feet
+    vel,
+    spin: spin.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(6)),
+    joints: d ? d.joints : ragdollJoints(n.h),
+  };
+  if (n.down.com.y < world.groundAt(n.down.com.x, n.down.com.z) + 0.3) n.down.com.y += 0.15; // lift clear of the ground
+  kickJoints(n.down.joints, 9);
+}
+
+/** The sedan meets a pedestrian. Slapstick, not tragedy: they fly, land, lie there, and get back up. */
+function runOver(n) {
+  const fwd = _v.set(Math.sin(car.heading), 0, Math.cos(car.heading)).multiplyScalar(Math.sign(car.speed) || 1);
+  const g = n.h.group;
+  const v = Math.abs(car.speed);
+  const side = (Math.random() - 0.5) * 4;
+  launch(n,
+    new THREE.Vector3(fwd.x * v * 0.9 + fwd.z * side, 4 + v * 0.4, fwd.z * v * 0.9 - fwd.x * side),
+    // Tumble forward over the bonnet, plus some random twist.
+    new THREE.Vector3(fwd.z, 0, -fwd.x).multiplyScalar(4 + v * 0.5));
+  sfx.bump();
+  sfx.yelp();
+  S.hits = (S.hits ?? 0) + 1; // no ticket, no stress: it costs Ben nothing
+  if (n.friendly) UI.toast(`Ben: "NO. NOT ${n.name.toUpperCase()}. ANYONE BUT ${n.name.toUpperCase()}."`);
+  else if (Math.random() < 0.35) UI.toast(`Ben: "${line('hit')}"`);
+}
+
+// ---- Ragdoll ----
+const COM_H = 0.95; // height of a standing body's centre of mass
+const _rq = new THREE.Quaternion();
+const _rup = new THREE.Vector3();
+const _off = new THREE.Vector3();
+const _m4 = new THREE.Matrix4();
+
+/** Loose joints: each swings freely on a weak spring, within its limits. */
+function ragdollJoints(h) {
+  const j = (obj, axis, min, max, rest = 0) => ({ obj, axis, min, max, rest, a: obj.rotation[axis], v: 0, home: obj.rotation[axis] });
+  return [
+    j(h.legL, 'x', -1.7, 1.0), j(h.legR, 'x', -1.7, 1.0),
+    j(h.legL, 'z', -0.2, 0.9, 0.15), j(h.legR, 'z', -0.9, 0.2, -0.15),
+    j(h.kneeL, 'x', 0, 2.3, 0.4), j(h.kneeR, 'x', 0, 2.3, 0.4),
+    j(h.armL, 'x', -3.0, 1.2), j(h.armR, 'x', -3.0, 1.2),
+    j(h.armL, 'z', -0.2, 2.6, 0.7), j(h.armR, 'z', -2.6, 0.2, -0.7),
+    j(h.elbowL, 'x', -2.3, 0, -0.5), j(h.elbowR, 'x', -2.3, 0, -0.5),
+    j(h.head, 'x', -0.7, 0.7), j(h.head, 'z', -0.6, 0.6),
+  ];
+}
+
+function kickJoints(joints, power) {
+  for (const j of joints) j.v += (Math.random() - 0.5) * 2 * power;
+}
+
+function stepJoints(joints, dt, shake) {
+  for (const j of joints) {
+    j.v += (-14 * (j.a - j.rest) - 3.2 * j.v) * dt + (Math.random() - 0.5) * shake * dt;
+    j.a += j.v * dt;
+    if (j.a < j.min) { j.a = j.min; j.v *= -0.35; }
+    if (j.a > j.max) { j.a = j.max; j.v *= -0.35; }
+    j.obj.rotation[j.axis] = j.a;
+  }
+}
+
+/** How high the body's middle rides above the ground for its current orientation (lying low, upright high). */
+function restHeight(g) {
+  _rup.set(0, 1, 0).applyQuaternion(g.quaternion);
+  return 0.24 + (COM_H - 0.24) * Math.abs(_rup.y);
+}
+
+/** Place the group so its centre of mass is at d.com. */
+function placeBody(g, com) {
+  g.position.copy(com).sub(_off.set(0, COM_H, 0).applyQuaternion(g.quaternion));
+}
+
+function updateDowned(n, dt) {
+  const d = n.down;
+  const g = n.h.group;
+  d.t += dt;
+  if (d.phase === 'air') {
+    // Free flight with gravity and tumbling.
+    d.vel.y -= 22 * dt;
+    d.com.addScaledVector(d.vel, dt);
+    const w = d.spin.length();
+    if (w > 0.001) g.quaternion.premultiply(_rq.setFromAxisAngle(_v.copy(d.spin).divideScalar(w), w * dt));
+    stepJoints(d.joints, dt, 40 + w * 25);
+
+    // Bounce off walls, trees and bins.
+    const before = _v.copy(d.com);
+    const y = d.com.y;
+    if (resolve(d.com, 0.35)) {
+      d.com.y = y;
+      const nrm = _off.copy(d.com).sub(before).setY(0);
+      if (nrm.lengthSq() > 1e-8) {
+        nrm.normalize();
+        const into = d.vel.dot(nrm);
+        if (into < 0) {
+          d.vel.addScaledVector(nrm, -1.45 * into);
+          d.spin.multiplyScalar(-0.5);
+          kickJoints(d.joints, 6);
+          sfx.thud();
+        }
+      }
+    }
+
+    // Bounce off the ground, losing energy and picking up roll each time.
+    const floor = world.groundAt(d.com.x, d.com.z) + restHeight(g);
+    if (d.com.y < floor && d.vel.y < 0) {
+      d.com.y = floor;
+      const impact = -d.vel.y;
+      d.bounces++;
+      if (impact > 2.2) {
+        sfx.thud();
+        for (let i = 0; i < 6; i++) spawn(_off.copy(d.com).setY(floor - 0.2), (Math.random() - 0.5) * 3, 1 + Math.random() * 2, (Math.random() - 0.5) * 3, 0xc8c0b0, 0.5, 0.06);
+      }
+      d.vel.y = impact * 0.48;
+      d.vel.x *= 0.72;
+      d.vel.z *= 0.72;
+      // Friction turns sliding into rolling, with a random wobble.
+      d.spin.multiplyScalar(0.55).add(_off.set(d.vel.z, 0, -d.vel.x).multiplyScalar(1.3)).add(_off.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(impact * 0.6));
+      kickJoints(d.joints, Math.min(10, impact * 1.4));
+      if (impact < 2.2 && Math.hypot(d.vel.x, d.vel.z) < 1.4) {
+        // Out of energy: settle flat, face up or face down, whichever is nearer.
+        d.phase = 'ground';
+        d.t = 0;
+        _rup.set(0, 1, 0).applyQuaternion(g.quaternion).setY(0);
+        if (_rup.lengthSq() < 0.01) _rup.set(Math.sin(g.rotation.y), 0, Math.cos(g.rotation.y));
+        _rup.normalize();
+        const faceUp = _off.set(0, 0, 1).applyQuaternion(g.quaternion).y >= 0 ? 1 : -1;
+        const front = new THREE.Vector3(0, faceUp, 0);
+        const sideAxis = new THREE.Vector3().crossVectors(_rup, front);
+        d.flat = new THREE.Quaternion().setFromRotationMatrix(_m4.makeBasis(sideAxis, _rup, front));
+        for (const j of d.joints) j.v *= 0.3;
+      }
+    }
+    placeBody(g, d.com);
+  } else if (d.phase === 'ground') {
+    // Lying there, limbs flopping to rest.
+    g.quaternion.slerp(d.flat, Math.min(1, dt * 7));
+    d.com.y = THREE.MathUtils.lerp(d.com.y, world.groundAt(d.com.x, d.com.z) + 0.24, Math.min(1, dt * 8));
+    stepJoints(d.joints, dt, 0);
+    placeBody(g, d.com);
+    if (d.t > 4) {
+      d.phase = 'up';
+      d.t = 0;
+      d.from = g.quaternion.clone();
+      d.yaw = Math.random() * Math.PI * 2;
+      d.to = new THREE.Quaternion().setFromAxisAngle(_v.set(0, 1, 0), d.yaw);
+      d.fromY = d.com.y;
+    }
+  } else {
+    // Getting back up, and having words about it.
+    const u = THREE.MathUtils.smoothstep(Math.min(1, d.t / 1.1), 0, 1);
+    g.quaternion.slerpQuaternions(d.from, d.to, u);
+    d.com.y = THREE.MathUtils.lerp(d.fromY, world.groundAt(d.com.x, d.com.z) + COM_H, u);
+    for (const j of d.joints) j.obj.rotation[j.axis] = THREE.MathUtils.lerp(j.a, j.home, u);
+    placeBody(g, d.com);
+    if (d.t >= 1.1) {
+      g.position.set(d.com.x, world.groundAt(d.com.x, d.com.z), d.com.z);
+      g.rotation.set(0, d.yaw, 0);
+      n.down = null;
+      n.waveCd = 12;
+      const line = n.friendly
+        ? pick(["Ben?! ...I'm okay! I think!", 'Ow... Ben, you really need to slow down~'])
+        : pick(["HEY! Watch where you're going!", 'I am calling your MOTHER!', 'Nice driving, genius!', 'That is a BLUE SEDAN. I will remember it.']);
+      if (n.friendly) UI.toast(`${n.name}: "${line}"`);
+      else if (!UI.say(n.anchor, line)) UI.toast(`Woman: "${line}"`, 'bad');
+    }
+  }
+}
+
+// ---------------- Weapons ----------------
+const WEAPONS = {
+  pistol: { obj: makeWeapon('pistol'), cooldown: 0.35 },
+  shotgun: { obj: makeWeapon('shotgun'), cooldown: 0.95 },
+  rpg: { obj: makeWeapon('rpg'), cooldown: 1.7 },
+};
+for (const w of Object.values(WEAPONS)) {
+  w.obj.visible = false;
+  w.obj.position.set(0, -0.33, 0.02); // in his right hand
+  ben.elbowR.add(w.obj);
+}
+const rockets = [];
+const blast = new THREE.PointLight(0xffa040, 0, 40, 1.5);
+scene.add(blast);
+let fireCd = 0;
+let shake = 0;
+let recoil = 0;
+
+function equip(kind) {
+  player.weapon = kind;
+  sfx.holster();
+}
+
+function cycleWeapon() {
+  if (player.inCar || player.anim || player.carrying) return;
+  const owned = Object.keys(WEAPONS).filter((k) => S.weapons[k]);
+  if (!owned.length) { UI.toast('Ben: "I have nothing to draw. Big Al\'s is across the street."'); return; }
+  const order = [null, ...owned];
+  equip(order[(order.indexOf(player.weapon ?? null) + 1) % order.length]);
+}
+
+const aimDir = new THREE.Vector3();
+/** Where Ben is pointing, nudged onto the nearest pedestrian inside a forgiving cone. Returns that pedestrian, if any. */
+function aim(range, cone) {
+  aimDir.set(Math.sin(player.heading), 0, Math.cos(player.heading));
+  let best = null;
+  let bestD = range;
+  for (const n of world.npcs) {
+    const to = _v.copy(n.down ? n.down.com : n.h.group.position).sub(player.pos).setY(0);
+    const d = to.length();
+    if (d < 0.5 || d > bestD) continue;
+    if (to.divideScalar(d).dot(aimDir) < Math.cos(cone)) continue;
+    best = n;
+    bestD = d;
+  }
+  if (best) {
+    aimDir.copy(best.down ? best.down.com : best.h.group.position).sub(player.pos).setY(0).normalize();
+    player.heading = Math.atan2(aimDir.x, aimDir.z);
+  }
+  return best;
+}
+
+function muzzle() {
+  return player.pos.clone().add(_v.set(0, 1.38, 0)).addScaledVector(aimDir, 0.9);
+}
+
+function fire() {
+  const kind = player.weapon;
+  if (!kind || fireCd > 0 || player.inCar || player.anim || player.carrying || UI.isBusy()) return;
+  fireCd = WEAPONS[kind].cooldown;
+  recoil = 1;
+  if (kind === 'pistol') {
+    const target = aim(45, 0.3);
+    const from = muzzle();
+    sfx.shot();
+    for (let i = 0; i < 5; i++) spawn(from, aimDir.x * 4 + (Math.random() - 0.5) * 2, Math.random() * 2, aimDir.z * 4 + (Math.random() - 0.5) * 2, 0xffd060, 0.12, 0.05, 0);
+    const reach = target ? target.h.group.position.distanceTo(player.pos) : 30;
+    for (let dd = 1.5; dd < reach; dd += 2.2) spawn(from.clone().addScaledVector(aimDir, dd), 0, 0, 0, 0xfff0b0, 0.1, 0.035, 0); // tracer
+    if (target) {
+      launch(target, new THREE.Vector3(aimDir.x * 6, 4.2, aimDir.z * 6), new THREE.Vector3(aimDir.z, 0, -aimDir.x).multiplyScalar(5));
+      sfx.yelp();
+      S.hits = (S.hits ?? 0) + 1;
+    }
+  } else if (kind === 'shotgun') {
+    aim(16, 0.45);
+    const from = muzzle();
+    sfx.shotgun();
+    shake = 0.25;
+    for (let i = 0; i < 14; i++) {
+      const spread = (Math.random() - 0.5) * 0.7;
+      const dx = aimDir.x * Math.cos(spread) - aimDir.z * Math.sin(spread);
+      const dz = aimDir.z * Math.cos(spread) + aimDir.x * Math.sin(spread);
+      spawn(from, dx * (18 + Math.random() * 10), 0.5 + Math.random() * 2, dz * (18 + Math.random() * 10), i % 2 ? 0xffd060 : 0xfff3c0, 0.25, 0.05, 2);
+    }
+    for (const n of world.npcs) {
+      const to = _v.copy(n.down ? n.down.com : n.h.group.position).sub(player.pos).setY(0);
+      const d = to.length();
+      if (d > 16 || d < 0.3 || to.divideScalar(d).dot(aimDir) < Math.cos(0.42)) continue;
+      const power = 13 * (1 - d / 22);
+      launch(n, new THREE.Vector3(to.x * power, 5 + power * 0.25, to.z * power), new THREE.Vector3(to.z, 0, -to.x).multiplyScalar(7));
+      S.hits = (S.hits ?? 0) + 1;
+    }
+  } else {
+    const target = aim(90, 0.25);
+    const from = muzzle().setY(player.pos.y + 1.55);
+    const dir = aimDir.clone();
+    if (target) dir.copy(target.h.group.position).setY(target.h.group.position.y + 1).sub(from).normalize();
+    const mesh = makeRocket();
+    mesh.position.copy(from);
+    mesh.lookAt(from.clone().add(dir));
+    scene.add(mesh);
+    rockets.push({ mesh, dir, travelled: 0 });
+    sfx.whoosh();
+    shake = 0.2;
+    // Backblast
+    for (let i = 0; i < 10; i++) spawn(from.clone().addScaledVector(dir, -1.6), -dir.x * 6 + (Math.random() - 0.5) * 3, Math.random() * 2, -dir.z * 6 + (Math.random() - 0.5) * 3, 0xd8d8d8, 0.6, 0.12, -0.5);
+  }
+}
+
+function explode(at) {
+  sfx.boom();
+  shake = 1;
+  blast.position.copy(at).setY(at.y + 1.5);
+  blast.intensity = 900;
+  for (let i = 0; i < 46; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const up = Math.random();
+    const sp = 4 + Math.random() * 11;
+    const fire = i < 28;
+    spawn(at, Math.cos(a) * sp * (1 - up * 0.6), 3 + up * 11, Math.sin(a) * sp * (1 - up * 0.6),
+      fire ? [0xffe070, 0xff9a30, 0xff5a20][i % 3] : 0x4a4640, fire ? 0.5 + Math.random() * 0.4 : 1.2 + Math.random() * 0.8,
+      fire ? 0.28 + Math.random() * 0.25 : 0.35 + Math.random() * 0.3, fire ? 9 : 1.5);
+  }
+  const R = 11;
+  for (const n of world.npcs) {
+    const from = n.down ? n.down.com : n.h.group.position;
+    const to = _v.copy(from).sub(at).setY(0);
+    const d = to.length();
+    if (d > R) continue;
+    if (d > 0.01) to.divideScalar(d); else to.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+    const power = 1 - d / R;
+    launch(n, new THREE.Vector3(to.x * (5 + 17 * power), 7 + 11 * power, to.z * (5 + 17 * power)), new THREE.Vector3(to.z, 0, -to.x).multiplyScalar(6 + 10 * power));
+    S.hits = (S.hits ?? 0) + 1;
+  }
+  // Too close and Ben gets tossed too.
+  const me = player.pos.distanceTo(at);
+  if (!player.inCar && me < 6 && !(player.air > 0)) {
+    player.vy = 9 * (1 - me / 8);
+    player.air = 0.001;
+    UI.toast(`Ben: "${pick(['TOO CLOSE. TOO CLOSE.', 'I read the manual. Sort of.', 'My eyebrows!', 'Worth it.'])}"`);
+  }
+}
+
+function updateWeapons(dt) {
+  fireCd -= dt;
+  recoil = Math.max(0, recoil - dt * 5);
+  const show = !player.inCar && !player.anim && !player.carrying;
+  for (const [kind, w] of Object.entries(WEAPONS)) w.obj.visible = show && player.weapon === kind;
+  blast.intensity *= Math.max(0, 1 - dt * 7);
+  for (let i = rockets.length - 1; i >= 0; i--) {
+    const r = rockets[i];
+    const step = 42 * dt;
+    r.mesh.position.addScaledVector(r.dir, step);
+    r.travelled += step;
+    const p = r.mesh.position;
+    spawn(p.clone().addScaledVector(r.dir, -0.5), (Math.random() - 0.5) * 0.6, 0.4 + Math.random() * 0.5, (Math.random() - 0.5) * 0.6, 0xcfcfcf, 0.7, 0.1, -0.4);
+    const test = _v.copy(p);
+    const hitWall = r.travelled > 1.5 && resolve(test, 0.25);
+    const hitGround = p.y < world.groundAt(p.x, p.z) + 0.1;
+    const hitPerson = world.npcs.some((n) => (n.down ? n.down.com : _mp.copy(n.h.group.position).setY(n.h.group.position.y + 1)).distanceTo(p) < 1.3);
+    if (hitWall || hitGround || hitPerson || r.travelled > 110) {
+      scene.remove(r.mesh);
+      rockets.splice(i, 1);
+      explode(p.clone().setY(Math.max(p.y, world.groundAt(p.x, p.z) + 0.3)));
+    }
+  }
+}
+
+/** Arm pose while a weapon is out. Called after the walk, run and jump poses. */
+function poseWeapon() {
+  const kind = player.weapon;
+  if (!kind || player.carrying) return;
+  const kick = recoil * (kind === 'pistol' ? 0.35 : 0.2);
+  if (kind === 'pistol') {
+    ben.armR.rotation.x = -Math.PI / 2 - kick;
+    ben.elbowR.rotation.x = -0.05;
+  } else if (kind === 'shotgun') {
+    ben.armR.rotation.x = -1.25 - kick;
+    ben.elbowR.rotation.x = -0.32;
+    ben.armL.rotation.x = -1.35 - kick;
+    ben.elbowL.rotation.x = -0.25;
+  } else {
+    // RPG: tube over the right shoulder, left hand steadying it.
+    ben.armR.rotation.x = -0.75 - kick;
+    ben.elbowR.rotation.x = -0.82;
+    ben.armL.rotation.x = -1.5;
+    ben.elbowL.rotation.x = -0.4;
+  }
+}
+
+let chatterCd = 20;
+function chatter(dt) {
+  chatterCd -= dt;
+  if (chatterCd > 0 || player.anim || player.carrying || player.panic > 0 || S.anxiety > 30) return;
+  chatterCd = 22 + Math.random() * 22;
+  // Pressing needs come first; otherwise it depends on where he is.
+  const pools = [];
+  if (S.bladder < 25) pools.push('bladder');
+  if (S.fullness < 25) pools.push('hungry');
+  if (S.energy < 20) pools.push('tired');
+  if (S.stress > 70) pools.push('stressed');
+  if (S.hygiene < 25) pools.push('smelly');
+  if (!pools.length || Math.random() < 0.4) {
+    if (player.inCar) pools.push('driving');
+    else if (isInside) pools.push(G.footballOn() ? 'football' : 'home');
+    else pools.push(nightAmt > 0.6 ? 'night' : 'outside');
+    if (S.money < 30 && Math.random() < 0.3) pools.push('broke');
+  }
+  UI.toast(`Ben: "${line(pick(pools))}"`);
+}
+
 function updateNPCs(dt) {
   const me = player.inCar ? car.pos : player.pos;
   let nearest = Infinity;
   for (const n of world.npcs) {
     const g = n.h.group;
+    if (n.down) { updateDowned(n, dt); continue; }
+    if (player.inCar && Math.abs(car.speed) > 3.5) {
+      // Same two circles as the car's own collision.
+      const fx = Math.sin(car.heading);
+      const fz = Math.cos(car.heading);
+      const hitCar = [1.3, -1.3].some((off) => Math.hypot(g.position.x - (car.pos.x + fx * off), g.position.z - (car.pos.z + fz * off)) < 1.35);
+      if (hitCar) { runOver(n); continue; }
+    }
     g.position.y = world.groundAt(g.position.x, g.position.z);
-    if (n.speed > 0) {
+    const homeDist = Math.hypot(n.ax - g.position.x, n.z - g.position.z);
+    if (n.speed === 0 && homeDist > 0.3) {
+      // Knocked away from their spot: walk back to it.
+      const step = Math.min(homeDist, 1.4 * dt);
+      g.rotation.y = Math.atan2(n.ax - g.position.x, n.z - g.position.z);
+      g.position.x += ((n.ax - g.position.x) / homeDist) * step;
+      g.position.z += ((n.z - g.position.z) / homeDist) * step;
+      n.walkT += dt * 3.6;
+      animateWalk(n.h, n.walkT, 1);
+      if (homeDist - step <= 0.3) animateWalk(n.h, 0, 0);
+    } else if (n.speed > 0) {
+      g.position.z += (n.z - g.position.z) * Math.min(1, dt * 1.2); // drift back onto their route
       g.position.x += n.dir * n.speed * dt;
       if (g.position.x > n.bx) n.dir = -1;
       if (g.position.x < n.ax) n.dir = 1;
@@ -905,7 +1352,7 @@ function updateNPCs(dt) {
         G.addStat('stress', -4);
         swoon();
         UI.toast(`${n.name}: "${pick(['Ben! Good morning~!', 'Oh, hi Ben! Nice weather, huh?', 'Hey neighbor! How\'s the computer stuff going?', 'Ben! I was hoping I\'d see you today!'])}"`);
-        UI.toast(`Ben: "${pick(['(She knows my name. She KNOWS my NAME.)', '(Be cool. You are a cool, normal neighbor.)', `(One day I will tell ${n.name}. Not today. But one day.)`, '(I would mow a thousand lawns for her.)'])}"`);
+        UI.toast(`Ben: "${Math.random() < 0.2 ? `(One day I will tell ${n.name}. Not today. But one day.)` : line('smitten')}"`);
       }
       continue;
     }
@@ -918,7 +1365,7 @@ function updateNPCs(dt) {
       sfx.gasp();
       const line = pick(['Hi there!', 'Nice day, huh?', 'Oh, excuse me!', 'Hey!', 'Love your car!']);
       if (!UI.say(n.anchor, line)) UI.toast(`Woman: "${line}"`, 'bad');
-      UI.toast(`Ben: "${pick(["(Don't make eye contact. Don't make eye contact.)", '(Act natural. What do natural people do with their arms?)', '(Abort. ABORT.)'])}"`);
+      UI.toast(`Ben: "${line('womanNear')}"`);
     }
   }
   const range = player.inCar ? 4 : 8;
@@ -1049,12 +1496,19 @@ function loop() {
     if (player.inCar) updateCar(dt);
     else updateOnFoot(dt);
     updateNPCs(dt);
+    updateWeapons(dt);
+    chatter(dt);
   }
   world.car.group.position.copy(car.pos);
   world.car.group.rotation.y = car.heading;
   world.setTV(G.footballOn());
   updateLighting();
   updateCamera(dt);
+  if (shake > 0) {
+    camera.position.x += (Math.random() - 0.5) * shake * 0.6;
+    camera.position.y += (Math.random() - 0.5) * shake * 0.6;
+    shake = Math.max(0, shake - dt * 2.2);
+  }
   updateParticles(dt);
   updatePrompt();
   UI.updateBubbles(camera);

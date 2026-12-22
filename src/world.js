@@ -162,14 +162,57 @@ export function buildWorld(scene) {
 
   const asphalt = pbr('asphalt');
   const concrete = pbr('concrete');
-  slab(box(200, 0.04, 8, asphalt, 0, 0.02, 10));
-  for (let x = -96; x < 100; x += 6) add(box(2.5, 0.05, 0.18, mat(0xf2c94c), x, 0.03, 10));
-  slab(box(200, 0.1, 1.6, concrete, 0, 0.05, 5.2));
-  slab(box(200, 0.1, 2, concrete, 0, 0.05, 15));
+  // The town is a grid: three east-west streets crossed by four north-south avenues.
+  // Ben's street is the middle one (z = 10).
+  const GX = [-170, -78, 68, 160];
+  const GZ = [-70, 10, 90];
+  const ROAD = 8;
+  const dashes = [];
+  for (const z of GZ) {
+    slab(box(GX[3] - GX[0] + ROAD, 0.04, ROAD, asphalt, (GX[0] + GX[3]) / 2, 0.02, z));
+    for (let x = GX[0] + 7; x < GX[3] - 5; x += 6) {
+      if (GX.some((ax) => Math.abs(x - ax) < 6)) continue; // no lane markings through the intersections
+      dashes.push([x, z, 0]);
+    }
+  }
+  for (const x of GX) {
+    for (let j = 0; j < GZ.length - 1; j++) {
+      const len = GZ[j + 1] - GZ[j] - ROAD;
+      slab(box(ROAD, 0.04, len, asphalt, x, 0.02, (GZ[j] + GZ[j + 1]) / 2));
+      for (let z = GZ[j] + 8; z < GZ[j + 1] - 6; z += 6) dashes.push([x, z, Math.PI / 2]);
+    }
+  }
+  const dashMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(2.5, 0.05, 0.18), mat(0xf2c94c), dashes.length);
+  const dashAt = new THREE.Object3D();
+  dashes.forEach(([x, z, turn], i) => {
+    dashAt.position.set(x, 0.03, z);
+    dashAt.rotation.y = turn;
+    dashAt.updateMatrix();
+    dashMesh.setMatrixAt(i, dashAt.matrix);
+  });
+  dashMesh.receiveShadow = true;
+  add(dashMesh);
+  // Each block gets a sidewalk around its edge.
+  W.blocks = [];
+  for (let i = 0; i < GX.length - 1; i++) {
+    for (let j = 0; j < GZ.length - 1; j++) {
+      const x0 = GX[i] + ROAD / 2;
+      const x1 = GX[i + 1] - ROAD / 2;
+      const z0 = GZ[j] + ROAD / 2;
+      const z1 = GZ[j + 1] - ROAD / 2;
+      const sw = 1.8;
+      slab(box(x1 - x0, 0.1, sw, concrete, (x0 + x1) / 2, 0.05, z0 + sw / 2));
+      slab(box(x1 - x0, 0.1, sw, concrete, (x0 + x1) / 2, 0.05, z1 - sw / 2));
+      slab(box(sw, 0.1, z1 - z0 - sw * 2, concrete, x0 + sw / 2, 0.05, (z0 + z1) / 2));
+      slab(box(sw, 0.1, z1 - z0 - sw * 2, concrete, x1 - sw / 2, 0.05, (z0 + z1) / 2));
+      W.blocks.push({ x0, x1, z0, z1 });
+    }
+  }
   slab(box(6, 0.05, 10.4, concrete, 15, 0.025, -0.8)); // driveway
   slab(box(2, 0.05, 10.4, concrete, 0, 0.025, -0.8)); // front walk
 
   // ---- Parents' house ----
+  const woodDark = pbr('wood', { color: 0x5c4630 });
   slab(box(20, 0.1, 14, pbr('woodfloor'), 0, 0.05, -13));
   const siding = pbr('siding', { color: 0xf0e4c0 });
   const plaster = pbr('plaster', { color: 0xefe6d2 });
@@ -219,7 +262,6 @@ export function buildWorld(scene) {
   W.roof = roof;
   add(box(1.6, 0.03, 1, pbr('fabric', { color: 0x8a6a44 }), 0, 0.11, -5.2)); // doormat
 
-  const woodDark = pbr('wood', { color: 0x5c4630 });
   // Ben's room
   const bed = box(1.8, 0.45, 2.4, pbr('wood', { color: 0x6e563e }), -8.6, 0.25, -18.6);
   solid(bed, 1.8, 2.4);
@@ -505,8 +547,43 @@ export function buildWorld(scene) {
   for (let y = 4; y < 13; y += 2.6) add(box(13, 1.1, 0.08, mat(0x6fa8c8, { roughness: 0.1, metalness: 0.5 }), 45, y, 18.95));
   W.spots.office = new THREE.Vector3(45, 0, 18.4);
 
+  shop({ cx: 20, cz: 26, w: 12, d: 10, h: 5, wallColor: 0x8a8d78, accent: 0x7a1f1f, text: "BIG AL'S GUNS", fg: '#ffe9a8' });
+  W.spots.guns = new THREE.Vector3(20, 0, 19.6);
+
+  // Generic houses for the other lots. `face` is +1 if the front door looks toward +Z, -1 toward -Z.
+  const sidingMats = {};
+  const houseColors = [0xd9c9a8, 0xbcc9d4, 0xc9b8b0, 0xb9c7a8, 0xd8d2c4, 0xa9b4c4];
+  const roofColors = [0x4d4d4d, 0x5a4034, 0x3f4a55, 0x6b3a30];
+  let houseN = 0;
+  const house = (x, z, face) => {
+    const color = houseColors[houseN % houseColors.length];
+    const sm = (sidingMats[color] ??= pbr('siding', { color }));
+    solid(box(12, 3.2, 9, sm, x, 1.6, z), 12, 9);
+    const r = pyramidRoof(6.7, 2.6, 5.2, roofColors[houseN % roofColors.length], 3.2);
+    r.position.set(x, 3.2, z);
+    add(r);
+    add(box(1.1, 2.1, 0.1, woodDark, x + 1.5, 1.05, z + face * 4.52)); // front door
+    for (const off of [-3, 4.2]) add(box(1.8, 1.2, 0.1, glass, x + off, 1.7, z + face * 4.52));
+    slab(box(1.6, 0.05, 8.7, concrete, x + 1.5, 0.025, z + face * 8.85)); // path to the sidewalk
+    houseN++;
+  };
+  const rowsX = { a: [-152, -130, -108], b: [-60, -38, -16, 6, 28, 50], c: [88, 110, 132] };
+  for (const x of [...rowsX.a, ...rowsX.c, -60, 56]) house(x, -8, 1); // facing Ben's street
+  for (const x of [...rowsX.a, ...rowsX.b, ...rowsX.c]) house(x, -52, -1); // facing the north street
+  for (const x of [...rowsX.a, ...rowsX.b, ...rowsX.c]) house(x, 72, 1); // facing the south street
+  shop({ cx: -150, cz: 25, w: 12, d: 10, h: 5, wallColor: 0xe8d0b0, accent: 0xb5332a, text: 'PIZZA', fg: '#ffffff', surface: 'stucco' });
+  shop({ cx: -126, cz: 25, w: 14, d: 10, h: 5, wallColor: 0xd5e2ea, accent: 0x2a7f9e, text: 'LAUNDROMAT', fg: '#ffffff' });
+  shop({ cx: -100, cz: 26, w: 14, d: 12, h: 6, wallColor: 0x9a9a9a, accent: 0x1f1f1f, text: 'IRON GYM', fg: '#ff5a36' });
+  shop({ cx: 90, cz: 26, w: 14, d: 12, h: 7, wallColor: 0xd8d4c8, accent: 0x1e4d2b, text: 'FIRST BANK', fg: '#e8d48a', surface: 'stucco' });
+  shop({ cx: 114, cz: 25, w: 12, d: 10, h: 5, wallColor: 0xcbb294, accent: 0x5a3a22, text: 'COFFEE', fg: '#ffffff' });
+  shop({ cx: 138, cz: 25, w: 14, d: 10, h: 5, wallColor: 0x4a4a68, accent: 0xb02c8f, text: 'ARCADE', fg: '#7ff0ff' });
+
   // ---- Trees & street lamps ----
-  const trees = [[-16, -6], [-20, 2], [-24, -18], [20, -18], [24, 1], [-62, -8], [-70, 6], [62, -6], [70, 3], [-30, 36], [10, 38], [28, 36], [-78, 30], [76, 34], [-5, -26], [12, -28]];
+  const trees = [[-16, -6], [-20, 2], [-24, -18], [20, -18], [24, 1], [-46, -2], [-70, -24], [46, -2], [60, -24], [-30, 36], [4, 40], [30, 40], [-68, 34], [60, 40], [-5, -26], [12, -28]];
+  for (const zz of [-30, 46]) {
+    for (const xx of [-160, -141, -119, -96, 78, 99, 121, 143]) trees.push([xx, zz + ((xx * 13) % 7) - 3]);
+  }
+  for (const xx of [-66, -44, -22, 0, 22, 44]) trees.push([xx, -34 - ((xx * 7) % 5)], [xx + 9, 54 + ((xx * 5) % 6)]);
   for (const [x, z] of trees) {
     const t = makeTree(0.9 + ((x * 7 + z * 3) % 5) * 0.08);
     t.position.set(x, 0, z);
@@ -543,6 +620,31 @@ export function buildWorld(scene) {
     h.group.position.set(x, 0, r.z);
     add(h.group);
     W.npcs.push({ h, ...r, dir: i % 2 ? 1 : -1, walkT: i, waveCd: 0 });
+  });
+
+  const extraRoutes = [
+    { ax: -160, bx: -86, z: 5.1, speed: 1.5 },
+    { ax: 76, bx: 150, z: 5.1, speed: 1.3 },
+    { ax: -160, bx: -86, z: 14.9, speed: 1.6, male: true },
+    { ax: 76, bx: 150, z: 14.9, speed: 1.4 },
+    { ax: -70, bx: 60, z: -65.1, speed: 1.5, male: true },
+    { ax: -160, bx: 150, z: 85.1, speed: 1.7 },
+    { ax: -70, bx: 60, z: 94.9, speed: 1.3, male: true },
+    { ax: 76, bx: 150, z: -65.1, speed: 1.6 },
+  ];
+  const menLooks = [
+    { shirt: 0x2f6f4a, pants: 0x30343c, hair: 0x2a2018, skin: 0xd9a47c, hairStyle: 'short', shortSleeves: true },
+    { shirt: 0xa8452c, pants: 0x4a5a78, hair: 0x8a6a40, skin: 0xf0c8a8, hairStyle: 'receding', belly: true },
+    { shirt: 0x3a4a8a, pants: 0x5a5046, hair: 0x111111, skin: 0x8d5a3b, hairStyle: 'short', glasses: true },
+  ];
+  extraRoutes.forEach((r, i) => {
+    const look = r.male
+      ? menLooks[i % menLooks.length]
+      : { ...outfits[(i * 2 + 1) % outfits.length], pants: outfits[(i * 2 + 1) % outfits.length].skin, hairStyle: 'long', eyes: 0x4a3020, width: 0.88 };
+    const h = makeHumanoid(look);
+    h.group.position.set(r.ax + (r.bx - r.ax) * ((i * 0.29 + 0.1) % 1), 0, r.z);
+    add(h.group);
+    W.npcs.push({ h, ...r, dir: i % 2 ? 1 : -1, walkT: i * 1.3, waveCd: 0 });
   });
 
   // ---- The neighbors: Hana and Yuki, who Ben is hopelessly (and silently) in love with ----

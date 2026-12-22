@@ -836,3 +836,66 @@ export function makeGamingPC() {
   pane.castShadow = false;
   return { group: g, rgb };
 }
+
+/**
+ * A weapon for Ben's right hand. Built with the barrel along +Z and the grip at the origin,
+ * then turned so the barrel runs down the forearm (-Y), which points forward when he aims.
+ */
+export function makeWeapon(kind) {
+  const inner = new THREE.Group();
+  const metal = mat(0x1c1d21, { roughness: 0.35, metalness: 0.8 });
+  const wood = mat(0x6a4526, { roughness: 0.7 });
+  const olive = mat(0x4a5233, { roughness: 0.7 });
+  if (kind === 'pistol') {
+    inner.add(box(0.035, 0.05, 0.2, metal, 0, 0.045, 0.06)); // slide
+    inner.add(box(0.032, 0.11, 0.045, metal, 0, -0.02, 0)); // grip
+    inner.add(box(0.012, 0.03, 0.05, metal, 0, 0.005, 0.05)); // trigger guard
+  } else if (kind === 'shotgun') {
+    const barrel = cyl(0.016, 0.016, 0.7, metal, 0, 0.04, 0.4, 16);
+    barrel.rotation.x = Math.PI / 2;
+    inner.add(barrel);
+    const tube = cyl(0.014, 0.014, 0.5, metal, 0, 0.01, 0.32, 16);
+    tube.rotation.x = Math.PI / 2;
+    inner.add(tube);
+    inner.add(box(0.045, 0.05, 0.2, wood, 0, 0.015, 0.34)); // pump
+    inner.add(box(0.04, 0.07, 0.22, metal, 0, 0.03, 0.02)); // receiver
+    const stock = box(0.04, 0.1, 0.3, wood, 0, 0, -0.24);
+    stock.rotation.x = 0.15;
+    inner.add(stock);
+  } else {
+    // RPG: a launch tube that rests over the shoulder, with a fat warhead out front.
+    const tube = cyl(0.045, 0.045, 1.05, olive, 0, 0.08, -0.1, 20);
+    tube.rotation.x = Math.PI / 2;
+    inner.add(tube);
+    const flare = cyl(0.045, 0.085, 0.16, olive, 0, 0.08, -0.7, 20);
+    flare.rotation.x = Math.PI / 2;
+    inner.add(flare);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.3, 20), mat(0x3d4a2a, { roughness: 0.5 }));
+    head.rotation.x = Math.PI / 2;
+    head.position.set(0, 0.08, 0.62);
+    inner.add(head);
+    inner.add(cyl(0.075, 0.05, 0.12, mat(0x3d4a2a), 0, 0.08, 0.42, 20).rotateX(Math.PI / 2));
+    inner.add(box(0.03, 0.12, 0.04, wood, 0, -0.01, 0)); // grip
+    inner.add(box(0.03, 0.1, 0.04, wood, 0, 0, 0.22)); // fore grip
+    inner.add(box(0.02, 0.05, 0.1, metal, 0, 0.15, 0.1)); // sight
+  }
+  inner.rotation.x = Math.PI / 2;
+  const g = new THREE.Group();
+  g.add(inner);
+  return g;
+}
+
+/** The rocket an RPG fires. Points along +Z. */
+export function makeRocket() {
+  const g = new THREE.Group();
+  const body = cyl(0.05, 0.05, 0.45, mat(0x3d4a2a, { roughness: 0.5 }), 0, 0, 0, 16);
+  body.rotation.x = Math.PI / 2;
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.28, 16), mat(0x3d4a2a, { roughness: 0.5 }));
+  nose.rotation.x = Math.PI / 2;
+  nose.position.z = 0.36;
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.4, 12), new THREE.MeshBasicMaterial({ color: 0xffb030 }));
+  flame.rotation.x = -Math.PI / 2;
+  flame.position.z = -0.42;
+  g.add(body, nose, flame);
+  return g;
+}

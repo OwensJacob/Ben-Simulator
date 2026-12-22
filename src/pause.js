@@ -43,12 +43,14 @@ export function set(key, value) {
 const CONTROLS = [
   ['W A S D', 'Walk / drive'],
   ['Shift', 'Jog (ugh)'],
+  ['Space', 'Jump (on foot) / brake (driving)'],
   ['Drag mouse', 'Look around'],
   ['Mouse wheel', 'Zoom'],
   ['E', 'Interact'],
   ['Esc', 'Pause / close a menu'],
   ['M', 'Mute sound'],
-  ['F', 'Graphics effects on / off'],
+  ['Q', 'Switch weapon / put it away'],
+  ['F', 'Fire'],
 ];
 
 function el(tag, cls, text) {

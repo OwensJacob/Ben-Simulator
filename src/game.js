@@ -1,6 +1,7 @@
 // Game rules: time, needs, chores, work, shopping and every interaction Ben can perform.
 import * as UI from './ui.js';
 import { sfx } from './audio.js';
+import { line } from './lines.js';
 
 export const MIN_PER_SEC = 4; // game minutes per real second (a day ≈ 6 real minutes)
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -16,7 +17,7 @@ export const S = {
   energy: 80,
   fun: 50,
   stress: 25,
-  patience: 65,
+  patience: 80,
   anxiety: 0,
   money: 140,
   beers: 6,
@@ -29,6 +30,7 @@ export const S = {
   choresDone: 0,
   spent: 0,
   upgrades: { keyboard: false, chair: false, mower: false },
+  weapons: { pistol: false, shotgun: false, rpg: false },
   over: false,
 };
 
@@ -93,16 +95,16 @@ function minute(sleeping) {
     if (S.fun < 15) addStat('stress', 0.04);
     if (S.energy < 10) addStat('stress', 0.04);
   }
-  addStat('patience', -0.004);
+  addStat('patience', -0.0012); // under 2 points a day on its own
   addStat('bladder', sleeping ? -0.03 : -0.07);
   addStat('hygiene', -0.045);
   if (S.bladder < 15) addStat('stress', 0.08);
-  if (S.hygiene < 20) addStat('patience', -0.02); // Mom can smell him from the kitchen
+  if (S.hygiene < 20) addStat('patience', -0.006); // Mom can smell him from the kitchen
   if (S.bladder <= 0 && !S.over) {
     S.bladder = 60;
     S.hygiene = 0;
     addStat('stress', 25);
-    addStat('patience', -10);
+    addStat('patience', -4);
     if (!sleeping) UI.toast('Ben did not make it to the bathroom. This is the worst day of his life (so far).', 'bad');
     else UI.toast('Ben wet the bed. He is 39.', 'bad');
   }
@@ -116,7 +118,7 @@ function minute(sleeping) {
   const m = S.minutes;
   if (m === 8 * 60) assignChore();
   if (S.chore && m > S.chore.deadline && (m - S.chore.deadline) % 60 === 0) {
-    addStat('patience', -8);
+    addStat('patience', -3);
     if (!sleeping) sfx.nag();
     if (!sleeping) UI.toast(`Mom: "BENJAMIN! ${CHORES[S.chore.type].nag}"`, 'mom');
   }
@@ -188,7 +190,7 @@ function completeChore() {
   addStat('patience', 20);
   addStat('stress', 5);
   UI.toast(pick(['Mom: "Thank you, sweetie! See, that wasn\'t so bad."', 'Mom: "My hero!"', 'Dad: "Nice work, son. Grab a beer, you earned it."']), 'mom');
-  UI.toast(type === 'mow' ? 'Ben: "I need to lie down for a week."' : 'Ben: "Physical labor: complete. Never again (until tomorrow)."');
+  UI.toast(`Ben: "${line('choreDone')}"`);
 }
 
 const GRUMBLES = [
@@ -200,6 +202,12 @@ const GRUMBLES = [
   'My legs were built for sitting.',
   'I work in IT. My hands are for keyboards.',
   "If Dad wanted a lawn, he shouldn't have had a son.",
+  'I have a degree. Sort of. Online.',
+  'There has to be a robot for this.',
+  'My smartwatch thinks I am being attacked.',
+  'This is unpaid labor. I am being unpaid.',
+  'Every step is a step I will never get back.',
+  'I am sweating in places I did not know I had.',
 ];
 
 /** Called every frame while Ben is doing physical labor. */
@@ -398,7 +406,7 @@ function fridgeMenu() {
     },
     {
       label: "Eat Mom's leftovers", sub: S.leftovers < 2 ? "15 min · Hunger + · Parents' Patience −" : 'Mom has hidden the rest.', disabled: S.leftovers >= 2,
-      act: () => activity(15, () => { S.leftovers++; addStat('fullness', 25); addStat('patience', -4); }, pick(['Meatloaf. Again.', 'Ben ate the casserole Mom was saving for church.'])),
+      act: () => activity(15, () => { S.leftovers++; addStat('fullness', 25); addStat('patience', -1); }, pick(['Meatloaf. Again.', 'Ben ate the casserole Mom was saving for church.'])),
     },
     {
       label: 'Microwave a frozen burrito', sub: S.burritos > 0 ? '5 min · Hunger +' : 'Buy some at Mega Mart', disabled: S.burritos <= 0,
@@ -521,6 +529,25 @@ const MART_ITEMS = [
   { name: 'Frozen burritos (5)', price: 8.99, sub: '+5 microwave burritos', whine: 'Not Taco Bell, but it will do in an emergency.', buy: () => { S.burritos += 5; } },
   { name: 'Flowers for Mom', price: 12, sub: "Parents' Patience +25", whine: 'Flowers die in a week. Money is forever.', buy: () => { addStat('patience', 25); } },
 ];
+const GUNS = [
+  { key: 'pistol', name: 'Pistol', price: 60, sub: 'Knocks one pedestrian over', whine: 'Sixty dollars for a loud paperweight.' },
+  { key: 'shotgun', name: 'Shotgun', price: 140, sub: 'Sends a whole group flying', whine: 'A hundred and forty? I could buy nine Crunchwraps a day for a week.' },
+  { key: 'rpg', name: 'RPG', price: 300, sub: 'Rocket launcher. Explosions. Free rockets for life.', whine: 'Three hundred dollars. That is a graphics card. A BAD one, but still.' },
+];
+function gunMenu() {
+  UI.toast(pick(['Big Al: "No background check for regulars, Ben."', 'Big Al: "Back again? The RPG is not going to buy itself."', 'Big Al: "Ammo is on the house. Always."']));
+  UI.menu("Big Al's Guns", `Wallet: $${S.money.toFixed(2)}. Ammo is free. Ben likes free.`, GUNS.map((it) => ({
+    label: `${it.name} — $${it.price.toFixed(2)}`,
+    sub: S.weapons[it.key] ? 'Already own it' : it.sub,
+    disabled: S.weapons[it.key],
+    act: () => reluctantBuy(it, () => {
+      S.weapons[it.key] = true;
+      api.equip(it.key);
+      UI.toast('Q switches weapon or puts it away. F fires.');
+    }),
+  })));
+}
+
 function martMenu() {
   UI.toast('Ben uses self-checkout. Always. No humans.');
   UI.menu('Mega Mart', `Wallet: $${S.money.toFixed(2)}. Ben is already sweating about it.`, MART_ITEMS.map((it) => {
@@ -646,6 +673,7 @@ export function buildInteractables() {
     { pos: W.spots.driveThru, r: 3.5, when: 'car', label: () => 'Order at the drive-thru', act: () => tacoMenu(true) },
     { pos: W.spots.mart, r: 2.4, when: 'foot', label: () => 'Shop at Mega Mart (reluctantly)', act: martMenu },
     { pos: W.spots.office, r: 2.4, when: 'foot', label: () => 'Enter TechCorp', act: officeMenu },
+    { pos: W.spots.guns, r: 2.4, when: 'foot', label: () => "Shop at Big Al's Guns", act: gunMenu },
   ];
 }
 
@@ -667,6 +695,7 @@ export function hudInfo(P) {
 
   const status = [];
   if (S.buzz > 0) status.push(`🍺 No driving: ${fmtDur(S.buzz)}`);
+  if (P.weapon && !P.inCar) status.push(`🔫 ${{ pistol: 'Pistol', shotgun: 'Shotgun', rpg: 'RPG' }[P.weapon]} out — F fire · Q switch`);
   if (P.carrying) status.push({ mower: '🔧 Pushing the mower', trash: '🗑️ Carrying trash', laundry: '🧺 Carrying laundry' }[P.carrying]);
   if (S.anxiety > 60) status.push('😰 A woman is nearby');
   return { dayName: DAYS[S.day], time: fmtTime(S.minutes), objectives, status };
