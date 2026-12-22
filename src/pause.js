@@ -50,7 +50,7 @@ const CONTROLS = [
   ['Esc', 'Pause / close a menu'],
   ['M', 'Mute sound'],
   ['Q', 'Switch weapon / put it away'],
-  ['F', 'Fire'],
+  ['Left click / F', 'Fire'],
 ];
 
 function el(tag, cls, text) {

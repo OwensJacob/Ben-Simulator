@@ -212,7 +212,7 @@ const heartGeo = (() => {
 function spawn(pos, vx, vy, vz, color, life, size, grav = 9, heart = false) {
   let p = parts.find((q) => q.life <= 0);
   if (!p) {
-    if (parts.length >= 160) return;
+    if (parts.length >= 420) return;
     p = { mesh: new THREE.Mesh(partGeo, new THREE.MeshLambertMaterial({ transparent: true })), vel: new THREE.Vector3(), life: 0 };
     scene.add(p.mesh);
     parts.push(p);
@@ -685,7 +685,7 @@ function swoon() {
       [0xff3d7f, 0xff6fa5, 0xffa0c4][i % 3], 1.4 + Math.random() * 0.8, 0.09 + Math.random() * 0.06, -0.25, true);
   }
 }
-if (import.meta.env.DEV) window.__ben = { S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
+if (import.meta.env.DEV) window.__ben = { loop: () => loop(), S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
 
 // ---------------- Input ----------------
 const keys = {};
@@ -721,7 +721,11 @@ let camYaw = 0;
 let camPitch = 0.55;
 let camDist = 10;
 let dragging = false;
-renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; renderer.domElement.setPointerCapture(e.pointerId); });
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  dragging = true;
+  renderer.domElement.setPointerCapture(e.pointerId);
+  if (e.button === 0 && started && !Pause.isPaused()) fire();
+});
 renderer.domElement.addEventListener('pointerup', () => { dragging = false; });
 for (const type of ['pointercancel', 'lostpointercapture']) renderer.domElement.addEventListener(type, () => { dragging = false; });
 // No browser right-click menu: it steals the mouse mid-drag and leaves keys stuck down.
@@ -765,8 +769,8 @@ function resolve(p, r) {
       else if (i === 2) p.z = c.minZ - r; else p.z = c.maxZ + r;
     }
   }
-  p.x = THREE.MathUtils.clamp(p.x, -98, 98);
-  p.z = THREE.MathUtils.clamp(p.z, -60, 60);
+  p.x = THREE.MathUtils.clamp(p.x, -190, 180);
+  p.z = THREE.MathUtils.clamp(p.z, -92, 112);
   return hit;
 }
 
@@ -919,8 +923,33 @@ function updateCar(dt) {
 }
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
+const BLOOD = [0x9a0808, 0x7a0505, 0xb01010];
+const poolGeo = new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2);
+const poolMat = new THREE.MeshStandardMaterial({ color: 0x6e0505, roughness: 0.25, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+
+/** A spray of blood from a point, thrown roughly along `dir`. */
+function bleed(at, dir, count) {
+  for (let i = 0; i < count; i++) {
+    spawn(at, dir.x * 0.25 + (Math.random() - 0.5) * 5, 1.5 + Math.random() * 4.5, dir.z * 0.25 + (Math.random() - 0.5) * 5,
+      BLOOD[i % 3], 0.6 + Math.random() * 0.5, 0.05 + Math.random() * 0.07, 14);
+  }
+}
+
+/** Put a pedestrian back on their feet at home, good as new. */
+function respawn(n) {
+  const d = n.down;
+  if (d.pool) { scene.remove(d.pool); }
+  for (const j of d.joints) j.obj.rotation[j.axis] = j.home;
+  const g = n.h.group;
+  const x = n.speed === 0 ? n.ax : n.ax + (n.bx - n.ax) * Math.random();
+  g.position.set(x, world.groundAt(x, n.z), n.z);
+  g.rotation.set(0, 0, 0);
+  n.down = null;
+  n.waveCd = 6;
+}
+
 /** Throw a pedestrian into ragdoll flight with the given velocity and tumble. Works on one already down. */
-function launch(n, vel, spin = new THREE.Vector3()) {
+function launch(n, vel, spin = new THREE.Vector3(), lethal = false) {
   const g = n.h.group;
   const d = n.down;
   if (!d) animateWalk(n.h, 0, 0);
@@ -930,9 +959,19 @@ function launch(n, vel, spin = new THREE.Vector3()) {
     vel,
     spin: spin.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(6)),
     joints: d ? d.joints : ragdollJoints(n.h),
+    dead: lethal || !!(d && d.dead),
+    pool: d ? d.pool : null,
   };
+  if (lethal) bleed(n.down.com, vel, 16);
   if (n.down.com.y < world.groundAt(n.down.com.x, n.down.com.z) + 0.3) n.down.com.y += 0.15; // lift clear of the ground
   kickJoints(n.down.joints, 9);
+}
+
+/** Ben hit someone: it costs nothing and he enjoys it. */
+function scored(fun) {
+  S.hits = (S.hits ?? 0) + 1;
+  S.fun = Math.min(100, S.fun + fun);
+  S.stress = Math.max(0, S.stress - fun * 0.4);
 }
 
 /** The sedan meets a pedestrian. Slapstick, not tragedy: they fly, land, lie there, and get back up. */
@@ -947,7 +986,7 @@ function runOver(n) {
     new THREE.Vector3(fwd.z, 0, -fwd.x).multiplyScalar(4 + v * 0.5));
   sfx.bump();
   sfx.yelp();
-  S.hits = (S.hits ?? 0) + 1; // no ticket, no stress: it costs Ben nothing
+  scored(6); // no ticket, no stress: it costs Ben nothing
   if (n.friendly) UI.toast(`Ben: "NO. NOT ${n.name.toUpperCase()}. ANYONE BUT ${n.name.toUpperCase()}."`);
   else if (Math.random() < 0.35) UI.toast(`Ben: "${line('hit')}"`);
 }
@@ -1009,6 +1048,7 @@ function updateDowned(n, dt) {
     const w = d.spin.length();
     if (w > 0.001) g.quaternion.premultiply(_rq.setFromAxisAngle(_v.copy(d.spin).divideScalar(w), w * dt));
     stepJoints(d.joints, dt, 40 + w * 25);
+    if (d.dead && Math.random() < dt * 30) spawn(d.com, (Math.random() - 0.5) * 2, Math.random() * 2, (Math.random() - 0.5) * 2, BLOOD[0], 0.5, 0.06, 14);
 
     // Bounce off walls, trees and bins.
     const before = _v.copy(d.com);
@@ -1036,6 +1076,7 @@ function updateDowned(n, dt) {
       d.bounces++;
       if (impact > 2.2) {
         sfx.thud();
+        if (d.dead) bleed(_off.copy(d.com).setY(floor - 0.1), d.vel, 7);
         for (let i = 0; i < 6; i++) spawn(_off.copy(d.com).setY(floor - 0.2), (Math.random() - 0.5) * 3, 1 + Math.random() * 2, (Math.random() - 0.5) * 3, 0xc8c0b0, 0.5, 0.06);
       }
       d.vel.y = impact * 0.48;
@@ -1065,7 +1106,18 @@ function updateDowned(n, dt) {
     d.com.y = THREE.MathUtils.lerp(d.com.y, world.groundAt(d.com.x, d.com.z) + 0.24, Math.min(1, dt * 8));
     stepJoints(d.joints, dt, 0);
     placeBody(g, d.com);
-    if (d.t > 4) {
+    if (d.dead) {
+      if (!d.pool) {
+        d.pool = new THREE.Mesh(poolGeo, poolMat);
+        d.pool.receiveShadow = true;
+        d.pool.scale.setScalar(0.05);
+        scene.add(d.pool);
+      }
+      d.pool.position.set(d.com.x, world.groundAt(d.com.x, d.com.z) + 0.012, d.com.z);
+      const size = 0.25 + 0.75 * (1 - Math.exp(-d.t * 0.5));
+      d.pool.scale.set(size, 1, size * 0.85);
+      if (d.t > 45) respawn(n);
+    } else if (d.t > 4) {
       d.phase = 'up';
       d.t = 0;
       d.from = g.quaternion.clone();
@@ -1102,8 +1154,25 @@ const WEAPONS = {
 };
 for (const w of Object.values(WEAPONS)) {
   w.obj.visible = false;
-  w.obj.position.set(0, -0.33, 0.02); // in his right hand
-  ben.elbowR.add(w.obj);
+}
+// The pistol rides in his right hand. Long guns are shouldered: they hang off his torso
+// and both hands reach for their grips.
+WEAPONS.pistol.obj.position.set(0, -0.33, 0.02);
+ben.elbowR.add(WEAPONS.pistol.obj);
+for (const kind of ['shotgun', 'rpg']) {
+  WEAPONS[kind].obj.rotation.x = -Math.PI / 2; // barrel forward
+  ben.armR.parent.add(WEAPONS[kind].obj);
+}
+ben.armL.rotation.order = 'YXZ';
+ben.armR.rotation.order = 'YXZ';
+
+/** Bend an arm so its hand lands on a point given in the torso's frame. */
+function reachTo(arm, elbow, x, y, z) {
+  const lx = x - arm.position.x;
+  const lz = z - arm.position.z;
+  arm.rotation.y = Math.atan2(lx, lz);
+  arm.rotation.z = 0;
+  reach(arm, elbow, y - arm.position.y, Math.hypot(lx, lz));
 }
 const rockets = [];
 const blast = new THREE.PointLight(0xffa040, 0, 40, 1.5);
@@ -1132,6 +1201,7 @@ function aim(range, cone) {
   let best = null;
   let bestD = range;
   for (const n of world.npcs) {
+    if (n.down && n.down.dead) continue;
     const to = _v.copy(n.down ? n.down.com : n.h.group.position).sub(player.pos).setY(0);
     const d = to.length();
     if (d < 0.5 || d > bestD) continue;
@@ -1163,9 +1233,9 @@ function fire() {
     const reach = target ? target.h.group.position.distanceTo(player.pos) : 30;
     for (let dd = 1.5; dd < reach; dd += 2.2) spawn(from.clone().addScaledVector(aimDir, dd), 0, 0, 0, 0xfff0b0, 0.1, 0.035, 0); // tracer
     if (target) {
-      launch(target, new THREE.Vector3(aimDir.x * 6, 4.2, aimDir.z * 6), new THREE.Vector3(aimDir.z, 0, -aimDir.x).multiplyScalar(5));
+      launch(target, new THREE.Vector3(aimDir.x * 6, 4.2, aimDir.z * 6), new THREE.Vector3(aimDir.z, 0, -aimDir.x).multiplyScalar(5), true);
       sfx.yelp();
-      S.hits = (S.hits ?? 0) + 1;
+      scored(8);
     }
   } else if (kind === 'shotgun') {
     aim(16, 0.45);
@@ -1183,8 +1253,8 @@ function fire() {
       const d = to.length();
       if (d > 16 || d < 0.3 || to.divideScalar(d).dot(aimDir) < Math.cos(0.42)) continue;
       const power = 13 * (1 - d / 22);
-      launch(n, new THREE.Vector3(to.x * power, 5 + power * 0.25, to.z * power), new THREE.Vector3(to.z, 0, -to.x).multiplyScalar(7));
-      S.hits = (S.hits ?? 0) + 1;
+      launch(n, new THREE.Vector3(to.x * power, 5 + power * 0.25, to.z * power), new THREE.Vector3(to.z, 0, -to.x).multiplyScalar(7), true);
+      scored(8);
     }
   } else {
     const target = aim(90, 0.25);
@@ -1225,8 +1295,8 @@ function explode(at) {
     if (d > R) continue;
     if (d > 0.01) to.divideScalar(d); else to.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
     const power = 1 - d / R;
-    launch(n, new THREE.Vector3(to.x * (5 + 17 * power), 7 + 11 * power, to.z * (5 + 17 * power)), new THREE.Vector3(to.z, 0, -to.x).multiplyScalar(6 + 10 * power));
-    S.hits = (S.hits ?? 0) + 1;
+    launch(n, new THREE.Vector3(to.x * (5 + 17 * power), 7 + 11 * power, to.z * (5 + 17 * power)), new THREE.Vector3(to.z, 0, -to.x).multiplyScalar(6 + 10 * power), true);
+    scored(8);
   }
   // Too close and Ben gets tossed too.
   const me = player.pos.distanceTo(at);
@@ -1241,6 +1311,7 @@ function updateWeapons(dt) {
   fireCd -= dt;
   recoil = Math.max(0, recoil - dt * 5);
   const show = !player.inCar && !player.anim && !player.carrying;
+  if (!show) { ben.armL.rotation.y = 0; ben.armR.rotation.y = 0; }
   for (const [kind, w] of Object.entries(WEAPONS)) w.obj.visible = show && player.weapon === kind;
   blast.intensity *= Math.max(0, 1 - dt * 7);
   for (let i = rockets.length - 1; i >= 0; i--) {
@@ -1264,23 +1335,35 @@ function updateWeapons(dt) {
 
 /** Arm pose while a weapon is out. Called after the walk, run and jump poses. */
 function poseWeapon() {
+  ben.armL.rotation.y = 0;
+  ben.armR.rotation.y = 0;
   const kind = player.weapon;
   if (!kind || player.carrying) return;
-  const kick = recoil * (kind === 'pistol' ? 0.35 : 0.2);
+  const sx = ben.armR.position.x;
+  const sy = ben.armR.position.y;
   if (kind === 'pistol') {
-    ben.armR.rotation.x = -Math.PI / 2 - kick;
+    ben.armR.rotation.x = -Math.PI / 2 - recoil * 0.35;
     ben.elbowR.rotation.x = -0.05;
   } else if (kind === 'shotgun') {
-    ben.armR.rotation.x = -1.25 - kick;
-    ben.elbowR.rotation.x = -0.32;
-    ben.armL.rotation.x = -1.35 - kick;
-    ben.elbowL.rotation.x = -0.25;
+    // Butt in the right shoulder pocket, right hand on the grip, left hand on the pump.
+    const gun = WEAPONS.shotgun.obj;
+    const gx = sx * 0.4;
+    const gy = sy - 0.05;
+    const gz = 0.38 - recoil * 0.06;
+    gun.position.set(gx, gy, gz);
+    gun.rotation.x = -Math.PI / 2 - recoil * 0.12;
+    reachTo(ben.armR, ben.elbowR, gx, gy - 0.03, gz);
+    reachTo(ben.armL, ben.elbowL, gx, gy - 0.02, gz + 0.2);
   } else {
-    // RPG: tube over the right shoulder, left hand steadying it.
-    ben.armR.rotation.x = -0.75 - kick;
-    ben.elbowR.rotation.x = -0.82;
-    ben.armL.rotation.x = -1.5;
-    ben.elbowL.rotation.x = -0.4;
+    // RPG: tube resting on the right shoulder, right hand on the trigger grip, left on the rear grip.
+    const gun = WEAPONS.rpg.obj;
+    const gx = sx * 0.92;
+    const gy = sy + 0.03;
+    const gz = 0.3 - recoil * 0.04;
+    gun.position.set(gx, gy, gz);
+    gun.rotation.x = -Math.PI / 2 - recoil * 0.06;
+    reachTo(ben.armR, ben.elbowR, gx, gy - 0.05, gz);
+    reachTo(ben.armL, ben.elbowL, gx, gy - 0.06, gz - 0.17);
   }
 }
 

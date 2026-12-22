@@ -857,9 +857,9 @@ export function makeWeapon(kind) {
     const tube = cyl(0.014, 0.014, 0.5, metal, 0, 0.01, 0.32, 16);
     tube.rotation.x = Math.PI / 2;
     inner.add(tube);
-    inner.add(box(0.045, 0.05, 0.2, wood, 0, 0.015, 0.34)); // pump
+    inner.add(box(0.045, 0.05, 0.2, wood, 0, 0.015, 0.25)); // pump
     inner.add(box(0.04, 0.07, 0.22, metal, 0, 0.03, 0.02)); // receiver
-    const stock = box(0.04, 0.1, 0.3, wood, 0, 0, -0.24);
+    const stock = box(0.04, 0.1, 0.24, wood, 0, 0, -0.2);
     stock.rotation.x = 0.15;
     inner.add(stock);
   } else {
@@ -876,7 +876,7 @@ export function makeWeapon(kind) {
     inner.add(head);
     inner.add(cyl(0.075, 0.05, 0.12, mat(0x3d4a2a), 0, 0.08, 0.42, 20).rotateX(Math.PI / 2));
     inner.add(box(0.03, 0.12, 0.04, wood, 0, -0.01, 0)); // grip
-    inner.add(box(0.03, 0.1, 0.04, wood, 0, 0, 0.22)); // fore grip
+    inner.add(box(0.03, 0.11, 0.04, wood, 0, -0.005, -0.17)); // rear grip
     inner.add(box(0.02, 0.05, 0.1, metal, 0, 0.15, 0.1)); // sight
   }
   inner.rotation.x = Math.PI / 2;

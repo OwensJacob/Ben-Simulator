@@ -530,7 +530,7 @@ const MART_ITEMS = [
   { name: 'Flowers for Mom', price: 12, sub: "Parents' Patience +25", whine: 'Flowers die in a week. Money is forever.', buy: () => { addStat('patience', 25); } },
 ];
 const GUNS = [
-  { key: 'pistol', name: 'Pistol', price: 60, sub: 'Knocks one pedestrian over', whine: 'Sixty dollars for a loud paperweight.' },
+  { key: 'pistol', name: 'Pistol', price: 60, sub: 'Drops one pedestrian', whine: 'Sixty dollars for a loud paperweight.' },
   { key: 'shotgun', name: 'Shotgun', price: 140, sub: 'Sends a whole group flying', whine: 'A hundred and forty? I could buy nine Crunchwraps a day for a week.' },
   { key: 'rpg', name: 'RPG', price: 300, sub: 'Rocket launcher. Explosions. Free rockets for life.', whine: 'Three hundred dollars. That is a graphics card. A BAD one, but still.' },
 ];
@@ -543,7 +543,7 @@ function gunMenu() {
     act: () => reluctantBuy(it, () => {
       S.weapons[it.key] = true;
       api.equip(it.key);
-      UI.toast('Q switches weapon or puts it away. F fires.');
+      UI.toast('Q switches weapon or puts it away. Left click fires.');
     }),
   })));
 }
@@ -695,7 +695,7 @@ export function hudInfo(P) {
 
   const status = [];
   if (S.buzz > 0) status.push(`🍺 No driving: ${fmtDur(S.buzz)}`);
-  if (P.weapon && !P.inCar) status.push(`🔫 ${{ pistol: 'Pistol', shotgun: 'Shotgun', rpg: 'RPG' }[P.weapon]} out — F fire · Q switch`);
+  if (P.weapon && !P.inCar) status.push(`🔫 ${{ pistol: 'Pistol', shotgun: 'Shotgun', rpg: 'RPG' }[P.weapon]} out — Click fire · Q switch`);
   if (P.carrying) status.push({ mower: '🔧 Pushing the mower', trash: '🗑️ Carrying trash', laundry: '🧺 Carrying laundry' }[P.carrying]);
   if (S.anxiety > 60) status.push('😰 A woman is nearby');
   return { dayName: DAYS[S.day], time: fmtTime(S.minutes), objectives, status };
