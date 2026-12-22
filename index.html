@@ -55,6 +55,16 @@
     .opt-label { display: block; font-weight: 700; }
     .opt-sub { display: block; font-size: 12px; opacity: 0.7; margin-top: 2px; }
 
+    #pause { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,0.55); backdrop-filter: blur(3px); }
+    #pause .modal-box { max-height: 92vh; overflow-y: auto; }
+    .set-head { margin: 14px 0 4px; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: #ffd23c; }
+    .set-row { display: grid; grid-template-columns: 1fr 150px 44px; align-items: center; gap: 10px; font-size: 14px; padding: 5px 0; cursor: pointer; }
+    .set-row input[type=range] { width: 100%; accent-color: #ffd23c; }
+    .set-row input[type=checkbox] { width: 18px; height: 18px; justify-self: end; accent-color: #ffd23c; }
+    .set-value { font-size: 12px; opacity: 0.7; text-align: right; }
+    .key-table { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; font-size: 14px; margin-bottom: 12px; }
+    kbd { background: #2a2f3d; border: 1px solid #4a5066; border-bottom-width: 3px; border-radius: 6px; padding: 3px 9px; font: inherit; font-weight: 700; font-size: 13px; text-align: center; }
+
     #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.45s; }
     #fade.on { opacity: 1; }
 
@@ -80,7 +90,7 @@
     <div id="status"></div>
   </div>
   <div id="objective" class="panel"></div>
-  <div id="help" class="panel">WASD move · Shift jog (ugh) · Drag to look · Wheel zoom · E interact · Esc close · M mute · F effects</div>
+  <div id="help" class="panel">WASD move · Shift jog (ugh) · Drag to look · Wheel zoom · E interact · Esc pause</div>
   <div id="bubbles"></div>
   <div id="toasts"></div>
   <div id="prompt" style="display:none"></div>
@@ -93,6 +103,7 @@
     </div>
   </div>
   <div id="fade"></div>
+  <div id="pause" class="hidden"><div class="modal-box"></div></div>
 
   <div id="title" class="screen">
     <div>

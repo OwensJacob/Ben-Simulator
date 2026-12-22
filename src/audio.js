@@ -5,6 +5,8 @@ let musicBus;
 let sfxBus;
 let noiseBuf;
 let muted = false;
+const vol = { master: 0.8, music: 1, sfx: 1 };
+let held = false; // paused: engines and ambience are silenced
 const loops = {};
 const amb = { night: 0, inside: false, tv: false };
 
@@ -148,9 +150,9 @@ export function init() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
   ctx = new AC();
-  master = gainNode(0.8, ctx.destination);
-  musicBus = gainNode(0.32, master);
-  sfxBus = gainNode(0.9, master);
+  master = gainNode(muted ? 0 : vol.master, ctx.destination);
+  musicBus = gainNode(0.32 * vol.music, master);
+  sfxBus = gainNode(0.9 * vol.sfx, master);
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const data = noiseBuf.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
@@ -161,11 +163,22 @@ export function init() {
   setInterval(ambientTick, 450);
 }
 
-export function toggleMute() {
-  if (!ctx) return muted;
-  muted = !muted;
-  ramp(master.gain, muted ? 0 : 0.8, 0.05);
-  return muted;
+/** Apply the player's volume settings (each 0..1) and mute switch. Safe to call before init(). */
+export function setVolumes({ master: m, music, sfx: effects, muted: mute }) {
+  Object.assign(vol, { master: m, music, sfx: effects });
+  muted = mute;
+  if (!ctx) return;
+  ramp(master.gain, muted ? 0 : vol.master, 0.05);
+  ramp(sfxBus.gain, 0.9 * vol.sfx, 0.05);
+  setAmbient({});
+}
+
+/** While paused the engines, crowd and wildlife go quiet; the music keeps playing softly. */
+export function setPaused(on) {
+  held = on;
+  if (!ctx) return;
+  if (on) for (const l of Object.values(loops)) ramp(l.out.gain, 0, 0.08);
+  setAmbient({});
 }
 
 export function setMower(on, moving) {
@@ -187,13 +200,13 @@ export function setCar(on, speed) {
 export function setAmbient(state) {
   Object.assign(amb, state);
   if (!ctx) return;
-  ramp(loops.crowd.out.gain, amb.tv && amb.inside ? 0.05 : 0, 0.5);
+  ramp(loops.crowd.out.gain, amb.tv && amb.inside && !held ? 0.05 : 0, 0.5);
   // Music is quieter outdoors at night and ducks under the TV.
-  ramp(musicBus.gain, amb.tv && amb.inside ? 0.16 : 0.32, 0.8);
+  ramp(musicBus.gain, (held ? 0.14 : amb.tv && amb.inside ? 0.16 : 0.32) * vol.music, 0.4);
 }
 
 function ambientTick() {
-  if (!ctx || ctx.state !== 'running' || amb.inside) return;
+  if (!ctx || ctx.state !== 'running' || amb.inside || held) return;
   if (amb.night > 0.6) {
     // Crickets: a quick trill of high chirps
     if (Math.random() < 0.55) for (let i = 0; i < 4; i++) tone(4300 + Math.random() * 200, 0.03, { vol: 0.012, delay: i * 0.055 });

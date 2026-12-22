@@ -10,6 +10,7 @@ import { makeBen, animateWalk, makeBeerBottle, makeFood } from './models.js';
 import * as UI from './ui.js';
 import * as G from './game.js';
 import * as Audio from './audio.js';
+import * as Pause from './pause.js';
 
 const { sfx } = Audio;
 
@@ -45,7 +46,7 @@ composer.addPass(gtao);
 const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.7, 3.0);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
-let fancy = true; // F toggles the effects off for slower machines
+const { settings } = Pause; // the pause menu's settings; F toggles the effects for slower machines
 
 // ---- Sky: physically based atmosphere with a visible sun disc ----
 const sky = new Sky();
@@ -591,9 +592,21 @@ let current = null; // interactable under the prompt
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (!started || S.over) return;
-  if (e.code === 'Escape' && UI.isMenuOpen()) UI.closeMenu();
-  if (e.code === 'KeyF') { fancy = !fancy; UI.toast(fancy ? 'Graphics effects on' : 'Graphics effects off (F to turn back on)'); }
-  if (e.code === 'KeyM') UI.toast(Audio.toggleMute() ? 'Sound off (M to turn back on)' : 'Sound on');
+  if (e.code === 'Escape' && !e.repeat) {
+    if (Pause.isPaused()) Pause.resume();
+    else if (UI.isMenuOpen()) UI.closeMenu();
+    else Pause.pause();
+    return;
+  }
+  if (Pause.isPaused()) return;
+  if (e.code === 'KeyF') {
+    Pause.set('effects', !settings.effects);
+    UI.toast(settings.effects ? 'Graphics effects on' : 'Graphics effects off (F to turn back on)');
+  }
+  if (e.code === 'KeyM') {
+    Pause.set('muted', !settings.muted);
+    UI.toast(settings.muted ? 'Sound off (M to turn back on)' : 'Sound on');
+  }
   if (e.code === 'KeyE' && !UI.isBusy() && !player.anim && current) current.act();
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -607,8 +620,8 @@ renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; re
 renderer.domElement.addEventListener('pointerup', () => { dragging = false; });
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (!dragging) return;
-  camYaw -= e.movementX * 0.006;
-  camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.005, 0.04, 1.5);
+  camYaw -= e.movementX * 0.006 * settings.sensitivity;
+  camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.005 * settings.sensitivity * (settings.invertY ? -1 : 1), 0.04, 1.5);
 });
 renderer.domElement.addEventListener('wheel', (e) => {
   camDist = THREE.MathUtils.clamp(camDist + Math.sign(e.deltaY) * 1.2, 5, 24);
@@ -918,7 +931,7 @@ let hudT = 0;
 function loop() {
   requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), 0.05);
-  if (started && !S.over && !UI.isBusy()) {
+  if (started && !S.over && !UI.isBusy() && !Pause.isPaused()) {
     G.tick(dt);
     if (player.inCar) updateCar(dt);
     else updateOnFoot(dt);
@@ -940,11 +953,27 @@ function loop() {
     Audio.setAmbient({ night: nightAmt, inside: isInside, tv: G.footballOn() });
     UI.updateHUD(S, G.hudInfo(player));
   }
-  if (fancy) composer.render();
+  if (settings.effects) composer.render();
   else renderer.render(scene, camera);
 }
 
 UI.initHUD();
+Pause.initPause({
+  apply(st) {
+    Audio.setVolumes({ master: st.master, music: st.music, sfx: st.effectsVolume, muted: st.muted });
+    sun.castShadow = st.shadows;
+    document.getElementById('help').classList.toggle('hidden', !st.showHelp);
+  },
+  onPause() {
+    for (const k in keys) keys[k] = false;
+    dragging = false;
+    Audio.setPaused(true);
+  },
+  onResume() {
+    clock.getDelta();
+    Audio.setPaused(false);
+  },
+});
 document.getElementById('startBtn').onclick = () => {
   document.getElementById('title').classList.add('hidden');
   Audio.init();
