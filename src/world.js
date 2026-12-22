@@ -1,5 +1,6 @@
 // Builds the town: Ben's parents' house, the street, Taco Bell, Mega Mart, the office, NPCs.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   mat, box, cyl, makeHumanoid, makeCar, makeMower, makeTrashBag, makeTree,
 } from './models.js';
@@ -108,13 +109,30 @@ export function buildWorld(scene) {
   };
 
   // ---- Ground, road, sidewalks ----
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), mat(0x6aa84f));
+  const noiseTex = (base, spread, repeat, size = 256) => {
+    const t = canvasTexture((x, w, h) => {
+      const img = x.createImageData(w, h);
+      for (let i = 0; i < w * h; i++) {
+        const n = (Math.random() - 0.5) * spread;
+        img.data[i * 4] = base[0] + n;
+        img.data[i * 4 + 1] = base[1] + n * 1.2;
+        img.data[i * 4 + 2] = base[2] + n;
+        img.data[i * 4 + 3] = 255;
+      }
+      x.putImageData(img, 0, 0);
+    }, size, size);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeat, repeat);
+    t.anisotropy = 8;
+    return t;
+  };
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), mat(0xffffff, { map: noiseTex([98, 160, 74], 46, 90), roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   add(ground);
 
-  const asphalt = mat(0x3a3a3e);
-  const concrete = mat(0xb9b6ae);
+  const asphalt = mat(0xffffff, { map: noiseTex([60, 60, 64], 26, 6), roughness: 0.95 });
+  const concrete = mat(0xffffff, { map: noiseTex([186, 183, 175], 18, 4), roughness: 0.9 });
   add(box(200, 0.04, 8, asphalt, 0, 0.02, 10));
   for (let x = -96; x < 100; x += 6) add(box(2.5, 0.05, 0.18, mat(0xf2c94c), x, 0.03, 10));
   add(box(200, 0.1, 1.6, concrete, 0, 0.05, 5.2));
@@ -265,8 +283,8 @@ export function buildWorld(scene) {
   add(cyl(0.06, 0.06, 1.1, mat(0x555555), 12.4, 0.55, 3.8), box(0.4, 0.3, 0.6, mat(0x2a2a2a), 12.4, 1.2, 3.8)); // mailbox
 
   const tallGrass = mat(0x4a8a30);
-  const bladeMats = [mat(0x3f7f2a, { flatShading: true }), mat(0x5a9a35, { flatShading: true }), mat(0x6f9a30, { flatShading: true })];
-  const bladeGeo = new THREE.ConeGeometry(0.12, 1, 4);
+  const bladeMats = [mat(0x3f7f2a), mat(0x5a9a35), mat(0x6f9a30)];
+  const bladeGeo = new THREE.ConeGeometry(0.045, 1, 6);
   bladeGeo.translate(0, 0.5, 0);
   const tileGeo = new THREE.BoxGeometry(1.95, 0.22, 1.95);
   tileGeo.translate(0, 0.11, 0);
@@ -278,13 +296,17 @@ export function buildWorld(scene) {
       const base = new THREE.Mesh(tileGeo, tallGrass);
       base.receiveShadow = true;
       tile.add(base);
-      for (let i = 0; i < 9; i++) {
-        const b = new THREE.Mesh(bladeGeo, bladeMats[i % 3]);
-        b.position.set((rnd() - 0.5) * 1.7, 0.15, (rnd() - 0.5) * 1.7);
-        b.scale.y = 0.35 + rnd() * 0.3;
-        b.rotation.set((rnd() - 0.5) * 0.4, rnd() * 3, (rnd() - 0.5) * 0.4);
-        tile.add(b);
+      // All blades of a tile are merged into one mesh to keep draw calls low.
+      const blades = [];
+      const o = new THREE.Object3D();
+      for (let i = 0; i < 36; i++) {
+        o.position.set((rnd() - 0.5) * 1.7, 0.15, (rnd() - 0.5) * 1.7);
+        o.scale.set(1, 0.22 + rnd() * 0.25, 1);
+        o.rotation.set((rnd() - 0.5) * 0.4, rnd() * 3, (rnd() - 0.5) * 0.4);
+        o.updateMatrix();
+        blades.push(bladeGeo.clone().applyMatrix4(o.matrix));
       }
+      tile.add(new THREE.Mesh(mergeGeometries(blades), bladeMats[W.grass.length % 3]));
       tile.position.set(x, 0, z);
       add(tile);
       W.grass.push({ mesh: tile, cut: false });

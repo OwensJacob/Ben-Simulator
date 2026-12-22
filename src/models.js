@@ -1,118 +1,239 @@
-// Low-poly character, car and prop builders.
+// Character, car and prop builders (smooth, high-segment geometry).
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import benFaceUrl from './assets/ben-face.jpg';
 
 export function mat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...opts });
 }
 
-export function box(w, h, d, material, x = 0, y = 0, z = 0) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-  m.position.set(x, y, z);
+function shadowed(m) {
   m.castShadow = true;
   m.receiveShadow = true;
   return m;
 }
 
-export function cyl(rt, rb, h, material, x = 0, y = 0, z = 0, seg = 16) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), material);
+/** A box with softly rounded edges. */
+export function box(w, h, d, material, x = 0, y = 0, z = 0) {
+  const r = Math.min(0.05, Math.min(w, h, d) * 0.3);
+  const geo = r > 0.004 ? new RoundedBoxGeometry(w, h, d, 3, r) : new THREE.BoxGeometry(w, h, d);
+  const m = shadowed(new THREE.Mesh(geo, material));
   m.position.set(x, y, z);
-  m.castShadow = true;
-  m.receiveShadow = true;
+  return m;
+}
+
+export function cyl(rt, rb, h, material, x = 0, y = 0, z = 0, seg = 32) {
+  const m = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, Math.max(seg, 24)), material));
+  m.position.set(x, y, z);
   return m;
 }
 
 function ball(r, material, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 14), material);
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 36, 28), material);
   m.position.set(x, y, z);
   m.scale.set(sx, sy, sz);
   m.castShadow = true;
   return m;
 }
 
+function capsule(r, len, material, x = 0, y = 0, z = 0) {
+  const m = shadowed(new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.01, len - 2 * r), 10, 24), material));
+  m.position.set(x, y, z);
+  return m;
+}
+
+/** An organic lumpy sphere (foliage, bags). */
+function blob(r, material, lump = 0.12, seed = 1) {
+  let geo = new THREE.IcosahedronGeometry(r, 4);
+  geo.deleteAttribute('uv');
+  geo.deleteAttribute('normal');
+  geo = mergeVertices(geo);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const n = Math.sin((x * 3.1) / r + seed) * Math.cos((y * 2.7) / r + seed * 1.7) * Math.sin((z * 3.4) / r + seed * 0.6)
+      + 0.5 * Math.sin((x * 6.3) / r + seed * 2.1) * Math.sin((z * 5.9) / r - seed);
+    const k = 1 + n * lump;
+    p.setXYZ(i, x * k, y * k, z * k);
+  }
+  geo.computeVertexNormals();
+  return shadowed(new THREE.Mesh(geo, material));
+}
+
 // A limb hangs from a pivot at its joint so it can swing.
-function limb(w, h, d, material, x, y) {
+function limbPivot(x, y) {
   const pivot = new THREE.Group();
   pivot.position.set(x, y, 0);
-  pivot.add(box(w, h, d, material, 0, -h / 2, 0));
   return pivot;
 }
 
-/**
- * Generic humanoid. Faces +Z. Options:
- *  skin, shirt, pants, shoes, hair, eyes,
- *  hairStyle: 'short' | 'long' | 'bun' | 'receding'
- *  beard: 'stubble' | null, mustache, belly, dress (color), width
- */
-export function makeHumanoid(o = {}) {
-  const skin = mat(o.skin ?? 0xf1c9a5);
-  const shirt = mat(o.shirt ?? 0x3b4045);
-  const pants = mat(o.pants ?? 0x3d5a80);
-  const shoes = mat(o.shoes ?? 0x262626);
-  const hair = mat(o.hair ?? 0x8a6a45, { roughness: 1 });
-  const w = o.width ?? 1;
+// ---------------- Photo-mapped head (Ben) ----------------
+const HEAD_R = 0.185; // half-width of the head
+const HEAD_SY = 1.36; // height stretch
+const HEAD_SZ = 1.1;
 
-  const g = new THREE.Group();
-  const hipY = 0.9;
-  const legH = 0.86;
+// Where the face sits in the reference photo (pixels), tuned by eye.
+const FACE = {
+  cx: 282, cy: 345, // photo point that lands on the center of the head
+  pxWide: 500, // photo pixels spanning the full head width
+  rot: 0.075, // levels the slight head tilt
+  mask: { x: 0.5, y: 0.47, rx: 0.37, ry: 0.42, soft: 0.78 }, // in canvas fractions
+  skinAt: [[225, 440], [330, 245], [345, 430]],
+  hairAt: [[300, 105], [240, 115], [370, 110]],
+};
 
-  const legL = limb(0.21, legH, 0.23, pants, -0.13 * w, hipY);
-  const legR = limb(0.21, legH, 0.23, pants, 0.13 * w, hipY);
-  legL.add(box(0.23, 0.1, 0.34, shoes, 0, -legH + 0.03, 0.05));
-  legR.add(box(0.23, 0.1, 0.34, shoes, 0, -legH + 0.03, 0.05));
-  g.add(legL, legR);
+/** Planar front projection: head-space x,y -> photo UV. Back of the head gets plain skin. */
+function projectFaceUV(geo) {
+  const p = geo.attributes.position;
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    if (p.getZ(i) < -0.012) {
+      uv[i * 2] = 0.01;
+      uv[i * 2 + 1] = 0.01;
+    } else {
+      uv[i * 2] = THREE.MathUtils.clamp(p.getX(i) / (2 * HEAD_R) + 0.5, 0.01, 0.99);
+      uv[i * 2 + 1] = THREE.MathUtils.clamp(p.getY(i) / (2 * HEAD_R * HEAD_SY) + 0.5, 0.01, 0.99);
+    }
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return geo;
+}
 
-  if (o.dress) {
-    const skirt = cyl(0.27 * w, 0.42 * w, 0.62, mat(o.dress), 0, hipY - 0.22, 0);
-    g.add(skirt);
+function buildFaceTexture(img) {
+  const W = 1024;
+  const H = Math.round(W * HEAD_SY);
+  const src = document.createElement('canvas');
+  src.width = img.width;
+  src.height = img.height;
+  const sctx = src.getContext('2d', { willReadFrequently: true });
+  sctx.drawImage(img, 0, 0);
+  const sample = (pts) => {
+    const acc = [0, 0, 0];
+    for (const [x, y] of pts) {
+      const d = sctx.getImageData(x - 6, y - 6, 12, 12).data;
+      for (let i = 0; i < d.length; i += 4) { acc[0] += d[i]; acc[1] += d[i + 1]; acc[2] += d[i + 2]; }
+    }
+    const n = pts.length * 144 * 255;
+    return acc.map((v) => v / n);
+  };
+  const skin = sample(FACE.skinAt);
+  const hair = sample(FACE.hairAt);
+
+  // Face layer: photo placed on the head, with a soft elliptical mask.
+  const face = document.createElement('canvas');
+  face.width = W;
+  face.height = H;
+  const f = face.getContext('2d');
+  const s = W / FACE.pxWide;
+  f.translate(W / 2, H / 2);
+  f.rotate(FACE.rot);
+  f.scale(s, s);
+  f.translate(-FACE.cx, -FACE.cy);
+  f.drawImage(img, 0, 0);
+  f.setTransform(1, 0, 0, 1, 0, 0);
+  f.globalCompositeOperation = 'destination-in';
+  const m = FACE.mask;
+  f.translate(m.x * W, m.y * H);
+  f.scale(m.rx * W, m.ry * H);
+  const g = f.createRadialGradient(0, 0, m.soft, 0, 0, 1);
+  g.addColorStop(0, 'rgba(0,0,0,1)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  f.fillStyle = g;
+  f.fillRect(-20, -20, 40, 40);
+
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = `rgb(${skin.map((v) => Math.round(v * 255)).join(',')})`;
+  ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(face, 0, 0);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return { tex, skin, hair };
+}
+
+function makePhotoHead(skinMat, hairMat) {
+  const head = new THREE.Group();
+  const faceMat = new THREE.MeshStandardMaterial({ color: skinMat.color.clone(), roughness: 0.75 });
+
+  // Skull: a sphere sculpted into a head shape (narrow jaw, flatter face).
+  const geo = new THREE.SphereGeometry(HEAD_R, 96, 72);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i);
+    const y = p.getY(i) * HEAD_SY;
+    let z = p.getZ(i) * HEAD_SZ;
+    const t = y / (HEAD_R * HEAD_SY);
+    if (t < 0) {
+      const k = Math.pow(-t, 1.7);
+      x *= 1 - 0.2 * k;
+      z *= 1 - 0.1 * k;
+    }
+    if (z > 0) z *= 0.95;
+    p.setXYZ(i, x, y, z);
+  }
+  projectFaceUV(geo);
+  const skull = new THREE.Mesh(geo, faceMat);
+  skull.castShadow = true;
+  head.add(skull);
+
+  // Ears
+  for (const sx of [-1, 1]) {
+    head.add(ball(0.035, skinMat, sx * (HEAD_R - 0.004), -0.01, -0.01, 0.45, 1.15, 0.8));
   }
 
-  const torsoW = 0.62 * w;
-  const torso = box(torsoW, 0.72, 0.36 * w, shirt, 0, hipY + 0.36, 0);
-  g.add(torso);
-  if (o.belly) g.add(ball(0.27, shirt, 0, hipY + 0.24, 0.1, 1.15 * w, 0.95, 0.85));
+  // Hair: a lumpy shell shifted up and back, so it meets the photo's own hairline.
+  const hairShell = blob(HEAD_R * 1.05, hairMat, 0.022, 3.3);
+  hairShell.scale.set(1.03, HEAD_SY * 0.94, 1.09);
+  hairShell.position.set(0, 0.07, -0.04);
+  hairShell.receiveShadow = false;
+  head.add(hairShell);
 
-  const shoulderY = hipY + 0.68;
-  const armL = limb(0.17, 0.66, 0.19, shirt, -(torsoW / 2 + 0.09), shoulderY);
-  const armR = limb(0.17, 0.66, 0.19, shirt, torsoW / 2 + 0.09, shoulderY);
-  armL.add(ball(0.08, skin, 0, -0.72, 0));
-  armR.add(ball(0.08, skin, 0, -0.72, 0));
-  g.add(armL, armR);
+  const img = new Image();
+  img.onload = () => {
+    const { tex, skin, hair } = buildFaceTexture(img);
+    faceMat.map = tex;
+    faceMat.color.set(0xffffff);
+    faceMat.needsUpdate = true;
+    skinMat.color.setRGB(skin[0], skin[1], skin[2], THREE.SRGBColorSpace);
+    hairMat.color.setRGB(hair[0], hair[1], hair[2], THREE.SRGBColorSpace);
+  };
+  img.src = benFaceUrl;
+  return head;
+}
 
-  g.add(cyl(0.09, 0.1, 0.14, skin, 0, shoulderY + 0.06, 0));
-
-  // Head
+// ---------------- Generic head (parents, townsfolk) ----------------
+function makeSimpleHead(o, skin, hair) {
   const head = new THREE.Group();
-  head.position.set(0, shoulderY + 0.32, 0);
-  g.add(head);
-  const HS = [1, 1.13, 1.05];
-  head.add(ball(0.2, skin, 0, 0, 0, ...HS));
+  head.add(ball(0.2, skin, 0, 0, 0, 1, 1.13, 1.05));
   head.add(ball(0.045, skin, -0.2, 0, 0, 0.6, 1, 1));
   head.add(ball(0.045, skin, 0.2, 0, 0, 0.6, 1, 1));
 
-  const white = mat(0xffffff, { roughness: 0.4 });
-  const iris = mat(o.eyes ?? 0x3a6ea8, { roughness: 0.3 });
+  const white = mat(0xffffff, { roughness: 0.3 });
+  const iris = mat(o.eyes ?? 0x3a6ea8, { roughness: 0.2 });
+  const pupil = mat(0x111111, { roughness: 0.2 });
   const browMat = mat(o.brow ?? o.hair ?? 0x6b5035);
   for (const sx of [-1, 1]) {
     head.add(ball(0.034, white, sx * 0.075, 0.03, 0.185, 1, 0.8, 0.6));
-    head.add(ball(0.019, iris, sx * 0.075, 0.03, 0.205));
-    head.add(box(0.08, 0.018, 0.02, browMat, sx * 0.078, 0.085, 0.195));
+    head.add(ball(0.019, iris, sx * 0.075, 0.03, 0.203));
+    head.add(ball(0.009, pupil, sx * 0.075, 0.03, 0.218));
+    const brow = capsule(0.011, 0.085, browMat, sx * 0.078, 0.085, 0.197);
+    brow.rotation.z = Math.PI / 2 + sx * 0.12;
+    head.add(brow);
   }
-  head.add(ball(0.035, skin, 0, -0.02, 0.215, 1, 1.1, 1));
-  // Big grin
-  const smile = new THREE.Mesh(
-    new THREE.TorusGeometry(0.065, 0.013, 6, 14, Math.PI),
-    mat(0x8a3b3b),
-  );
+  head.add(ball(0.035, skin, 0, -0.02, 0.215, 1, 1.15, 1));
+  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.011, 12, 28, Math.PI), mat(0x8a3b3b));
   smile.rotation.z = Math.PI;
-  smile.position.set(0, -0.075, 0.19);
+  smile.position.set(0, -0.08, 0.188);
   head.add(smile);
-  head.add(box(0.09, 0.022, 0.01, white, 0, -0.105, 0.198));
 
-  // Hair
-  const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.212, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
-    hair,
-  );
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.212, 48, 24, 0, Math.PI * 2, 0, Math.PI * 0.5), hair);
   cap.scale.set(1.03, 1.18, 1.08);
   cap.castShadow = true;
   if (o.hairStyle === 'receding') {
@@ -123,50 +244,117 @@ export function makeHumanoid(o = {}) {
     cap.position.set(0, 0.02, -0.01);
   }
   head.add(cap);
-  if (o.hairStyle === 'short' || !o.hairStyle) {
-    // A little messy fringe on top
-    head.add(ball(0.09, hair, 0.03, 0.2, 0.08, 1.4, 0.55, 1));
-  }
   if (o.hairStyle === 'long') {
-    head.add(box(0.42, 0.5, 0.12, hair, 0, -0.18, -0.16));
+    const back = capsule(0.19, 0.62, hair, 0, -0.2, -0.1);
+    back.scale.set(1.12, 1, 0.55);
+    head.add(back);
   }
-  if (o.hairStyle === 'bun') {
-    head.add(ball(0.09, hair, 0, 0.16, -0.2));
+  if (o.hairStyle === 'bun') head.add(ball(0.09, hair, 0, 0.16, -0.2));
+  if (o.mustache) {
+    const ms = capsule(0.018, 0.13, hair, 0, -0.05, 0.208);
+    ms.rotation.z = Math.PI / 2;
+    head.add(ms);
   }
-  if (o.beard === 'stubble') {
-    const st = new THREE.Mesh(
-      new THREE.SphereGeometry(0.205, 18, 12, Math.PI / 2 - 1.35, 2.7, Math.PI * 0.56, Math.PI * 0.36),
-      mat(0x7a5a3c, { transparent: true, opacity: 0.55, roughness: 1 }),
-    );
-    st.scale.set(1.02, 1.15, 1.07);
-    head.add(st);
-  }
-  if (o.mustache) head.add(box(0.12, 0.03, 0.03, hair, 0, -0.05, 0.205));
   if (o.glasses) {
-    const fr = mat(0x222222);
+    const fr = mat(0x222222, { roughness: 0.4 });
     for (const sx of [-1, 1]) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.008, 6, 14), fr);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.007, 10, 28), fr);
       ring.position.set(sx * 0.075, 0.03, 0.215);
       head.add(ring);
     }
+    const bridge = capsule(0.006, 0.07, fr, 0, 0.035, 0.215);
+    bridge.rotation.z = Math.PI / 2;
+    head.add(bridge);
   }
+  return head;
+}
+
+/**
+ * Humanoid. Faces +Z. Options:
+ *  skin, shirt, pants, shoes, hair, eyes,
+ *  hairStyle: 'short' | 'long' | 'bun' | 'receding'
+ *  mustache, glasses, belly, dress (color), width, shortSleeves, photoHead
+ */
+export function makeHumanoid(o = {}) {
+  const skin = mat(o.skin ?? 0xf1c9a5, { roughness: 0.7 });
+  const shirt = mat(o.shirt ?? 0x3b4045, { roughness: 0.9 });
+  const pants = mat(o.pants ?? 0x3d5a80, { roughness: 0.9 });
+  const shoes = mat(o.shoes ?? 0x262626, { roughness: 0.6 });
+  const hair = mat(o.hair ?? 0x8a6a45, { roughness: 1 });
+  const w = o.width ?? 1;
+
+  const g = new THREE.Group();
+  const hipY = 0.9;
+  const legH = 0.86;
+
+  const mkLeg = (x) => {
+    const leg = limbPivot(x, hipY);
+    leg.add(capsule(0.112, legH * 0.56, pants, 0, -legH * 0.26, 0)); // thigh
+    leg.add(capsule(0.095, legH * 0.56, pants, 0, -legH * 0.7, 0)); // shin
+    leg.add(ball(0.11, shoes, 0, -legH + 0.045, 0.06, 1, 0.52, 1.6));
+    return leg;
+  };
+  const legL = mkLeg(-0.13 * w);
+  const legR = mkLeg(0.13 * w);
+  g.add(legL, legR);
+  g.add(ball(0.2, pants, 0, hipY + 0.03, 0, 1.42 * w, 0.62, 0.92 * w)); // hips
+
+  if (o.dress) {
+    const skirt = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.27 * w, 0.44 * w, 0.64, 40, 1, true), mat(o.dress, { side: THREE.DoubleSide })));
+    skirt.position.set(0, hipY - 0.22, 0);
+    g.add(skirt);
+  }
+
+  const torsoW = 0.62 * w;
+  const torso = shadowed(new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.36, 12, 32), shirt));
+  torso.scale.set((torsoW / 0.4) * 1.0, 1, 0.92 * w);
+  torso.position.set(0, hipY + 0.38, 0);
+  g.add(torso);
+  if (o.belly) g.add(ball(0.24, shirt, 0, hipY + 0.25, 0.07, 1.08 * w, 0.95, 0.85));
+
+  const shoulderY = hipY + 0.68;
+  const mkArm = (x) => {
+    const arm = limbPivot(x, shoulderY - 0.08);
+    if (o.shortSleeves) {
+      arm.add(capsule(0.092, 0.32, shirt, 0, -0.14, 0));
+      arm.add(capsule(0.068, 0.42, skin, 0, -0.46, 0));
+    } else {
+      arm.add(capsule(0.088, 0.36, shirt, 0, -0.16, 0));
+      arm.add(capsule(0.075, 0.38, shirt, 0, -0.47, 0));
+    }
+    arm.add(ball(0.075, skin, 0, -0.71, 0, 0.85, 1.1, 1));
+    return arm;
+  };
+  const armL = mkArm(-(torsoW / 2 + 0.005));
+  const armR = mkArm(torsoW / 2 + 0.005);
+  g.add(armL, armR);
+
+  g.add(cyl(0.075, 0.085, 0.16, skin, 0, shoulderY + 0.07, 0));
+
+  let head;
+  if (o.photoHead) {
+    head = makePhotoHead(skin, hair);
+    head.position.set(0, shoulderY + 0.34, 0.01);
+  } else {
+    head = makeSimpleHead(o, skin, hair);
+    head.position.set(0, shoulderY + 0.32, 0);
+  }
+  g.add(head);
 
   return { group: g, legL, legR, armL, armR, head, torso };
 }
 
 export function makeBen() {
-  // Based on the reference: short light-brown hair, blue eyes, stubble, big grin, dark tee.
+  // Face, skin tone and hair color come from the reference photo (src/assets/ben-face.jpg).
   return makeHumanoid({
-    skin: 0xf2c6a6,
-    hair: 0x8f6c46,
-    brow: 0x6e5234,
-    eyes: 0x3d6fb0,
+    skin: 0xe9b79a,
+    hair: 0x7a5a3a,
     shirt: 0x34393d,
     pants: 0x3b5578,
-    hairStyle: 'short',
-    beard: 'stubble',
     belly: true,
-    width: 1.12,
+    width: 1.02,
+    shortSleeves: true,
+    photoHead: true,
   });
 }
 
@@ -178,77 +366,152 @@ export function animateWalk(h, t, amount) {
   h.armR.rotation.x = s * 0.8;
 }
 
+// ---------------- Blue sedan ----------------
+function extrudeSide(points, width, material, bevel = 0.05) {
+  // points: [z, y] side profile (front = +z). Extruded across the car's width.
+  const shape = new THREE.Shape();
+  points.forEach(([z, y], i) => (i ? shape.lineTo(z, y) : shape.moveTo(z, y)));
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: width - bevel * 2, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 6, curveSegments: 12,
+  });
+  geo.translate(0, 0, -(width - bevel * 2) / 2);
+  geo.rotateY(-Math.PI / 2);
+  return shadowed(new THREE.Mesh(geo, material));
+}
+
 export function makeCar(color = 0x1f55b8) {
   const g = new THREE.Group();
-  const paint = mat(color, { roughness: 0.35, metalness: 0.4 });
-  const glass = mat(0x1b2633, { roughness: 0.1, metalness: 0.6 });
-  const dark = mat(0x1a1a1a);
-  const chrome = mat(0xcccccc, { metalness: 0.8, roughness: 0.3 });
+  const paint = new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.08 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x0d141c, roughness: 0.05, metalness: 0.9, clearcoat: 1 });
+  const rubber = mat(0x141414, { roughness: 0.9 });
+  const trim = mat(0x1c1c1e, { roughness: 0.6 });
+  const chrome = mat(0xd8d8d8, { metalness: 1, roughness: 0.18 });
 
-  g.add(box(1.9, 0.62, 4.5, paint, 0, 0.62, 0));
-  g.add(box(1.7, 0.6, 2.3, paint, 0, 1.2, -0.25));
-  g.add(box(1.74, 0.42, 2.0, glass, 0, 1.22, -0.25)); // side windows
-  g.add(box(1.6, 0.45, 0.05, glass, 0, 1.2, 0.92)); // windshield
-  g.add(box(1.92, 0.12, 0.08, chrome, 0, 0.5, 2.26)); // bumper
-  g.add(box(1.92, 0.12, 0.08, chrome, 0, 0.5, -2.26));
-  const head = mat(0xfff6d5, { emissive: 0xfff2b0, emissiveIntensity: 0.6 });
-  const tail = mat(0xb01010, { emissive: 0x800000, emissiveIntensity: 0.5 });
-  for (const sx of [-0.65, 0.65]) {
-    g.add(box(0.4, 0.16, 0.05, head, sx, 0.75, 2.26));
-    g.add(box(0.4, 0.16, 0.05, tail, sx, 0.75, -2.26));
+  // Lower body
+  g.add(extrudeSide([
+    [-2.2, 0.36], [2.18, 0.36], [2.26, 0.5], [2.25, 0.74], [2.12, 0.86], [0.95, 0.95],
+    [-1.72, 0.97], [-2.18, 0.93], [-2.26, 0.74], [-2.26, 0.5],
+  ], 1.86, paint, 0.09));
+  // Cabin glass
+  g.add(extrudeSide([[0.98, 0.93], [0.28, 1.45], [-1.0, 1.45], [-1.74, 0.95]], 1.6, glass, 0.04));
+  // Roof
+  g.add(extrudeSide([[0.36, 1.43], [0.24, 1.5], [-0.98, 1.5], [-1.1, 1.43]], 1.62, paint, 0.03));
+  // Pillars (A, B, C) on each side
+  for (const sx of [-1, 1]) {
+    const x = sx * 0.795;
+    const pillar = (pts) => {
+      const m = extrudeSide(pts, 0.05, paint, 0.012);
+      m.position.x = x;
+      g.add(m);
+    };
+    pillar([[1.0, 0.92], [1.08, 0.92], [0.38, 1.46], [0.28, 1.46]]);
+    pillar([[-0.3, 0.94], [-0.2, 0.94], [-0.2, 1.46], [-0.3, 1.46]]);
+    pillar([[-1.76, 0.94], [-1.6, 0.94], [-0.92, 1.46], [-1.04, 1.46]]);
+    g.add(box(0.02, 0.012, 1.0, trim, sx * 0.935, 0.62, -0.25)); // door crease
+    g.add(box(0.012, 0.5, 0.012, trim, sx * 0.935, 0.66, -0.25)); // door seam
+    g.add(box(0.03, 0.03, 0.14, chrome, sx * 0.94, 0.82, 0.2)); // handles
+    g.add(box(0.03, 0.03, 0.14, chrome, sx * 0.94, 0.82, -0.75));
+    const mirror = ball(0.07, paint, sx * 1.0, 0.98, 0.82, 0.7, 0.75, 1.1);
+    g.add(mirror);
   }
+  // Bumpers, grille, plates
+  g.add(box(1.84, 0.16, 0.12, trim, 0, 0.44, 2.22), box(1.84, 0.16, 0.12, trim, 0, 0.44, -2.22));
+  g.add(box(0.9, 0.14, 0.04, trim, 0, 0.66, 2.27));
+  g.add(box(0.94, 0.02, 0.05, chrome, 0, 0.74, 2.27));
+  g.add(box(0.42, 0.14, 0.02, mat(0xf4f4f4), 0, 0.5, -2.29));
+  const head = mat(0xfffbe8, { emissive: 0xfff2b0, emissiveIntensity: 0.9, roughness: 0.2 });
+  const tail = mat(0xc01010, { emissive: 0x900000, emissiveIntensity: 0.8, roughness: 0.3 });
+  for (const sx of [-0.66, 0.66]) {
+    g.add(ball(0.13, head, sx, 0.7, 2.2, 1.5, 0.7, 0.5));
+    g.add(ball(0.13, tail, sx, 0.74, -2.21, 1.6, 0.6, 0.45));
+  }
+
   const wheels = [];
-  for (const [x, z] of [[-0.95, 1.45], [0.95, 1.45], [-0.95, -1.45], [0.95, -1.45]]) {
+  for (const [x, z] of [[-0.88, 1.42], [0.88, 1.42], [-0.88, -1.42], [0.88, -1.42]]) {
     const wheel = new THREE.Group();
-    wheel.position.set(x, 0.38, z);
-    const tire = cyl(0.38, 0.38, 0.28, dark, 0, 0, 0, 18);
-    tire.rotation.z = Math.PI / 2;
-    const hub = cyl(0.2, 0.2, 0.3, chrome, 0, 0, 0, 10);
-    hub.rotation.z = Math.PI / 2;
-    wheel.add(tire, hub);
+    wheel.position.set(x, 0.36, z);
+    const tire = shadowed(new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.115, 20, 48), rubber));
+    tire.rotation.y = Math.PI / 2;
+    tire.scale.z = 1.25;
+    const rim = cyl(0.2, 0.2, 0.2, chrome, 0, 0, 0, 32);
+    rim.rotation.z = Math.PI / 2;
+    wheel.add(tire, rim);
+    for (let i = 0; i < 5; i++) {
+      const spoke = box(0.22, 0.05, 0.19, trim, 0, 0, 0);
+      spoke.rotation.x = (i / 5) * Math.PI;
+      spoke.scale.set(1, 1, 2);
+      wheel.add(spoke);
+    }
+    wheel.add(cyl(0.06, 0.06, 0.24, chrome, 0, 0, 0, 16).rotateZ(Math.PI / 2));
     g.add(wheel);
     wheels.push(wheel);
+    // wheel-arch shadow
+    const arch = cyl(0.44, 0.44, 0.3, trim, x * 0.93, 0.4, z, 32);
+    arch.rotation.z = Math.PI / 2;
+    g.add(arch);
   }
   return { group: g, wheels };
 }
 
 export function makeMower(color = 0xc0392b) {
   const g = new THREE.Group();
-  const body = mat(color, { roughness: 0.5 });
-  const dark = mat(0x222222);
-  g.add(box(0.8, 0.3, 0.9, body, 0, 0.3, 0));
-  g.add(cyl(0.18, 0.18, 0.25, mat(0x555555), 0, 0.55, 0));
-  for (const [x, z] of [[-0.42, 0.35], [0.42, 0.35], [-0.42, -0.35], [0.42, -0.35]]) {
-    const w = cyl(0.12, 0.12, 0.08, dark, x, 0.12, z, 10);
-    w.rotation.z = Math.PI / 2;
-    g.add(w);
+  const body = new THREE.MeshPhysicalMaterial({ color, roughness: 0.4, metalness: 0.2, clearcoat: 0.6 });
+  const dark = mat(0x1c1c1c, { roughness: 0.7 });
+  const steel = mat(0x8a8a8a, { metalness: 0.9, roughness: 0.35 });
+  const deck = box(0.8, 0.22, 0.95, body, 0, 0.28, 0);
+  g.add(deck);
+  g.add(cyl(0.2, 0.24, 0.24, dark, 0, 0.5, 0));
+  g.add(cyl(0.12, 0.12, 0.06, steel, 0, 0.65, 0));
+  g.add(ball(0.07, mat(0xe8e8e8), 0.18, 0.55, 0.18));
+  for (const [x, z] of [[-0.44, 0.36], [0.44, 0.36], [-0.44, -0.36], [0.44, -0.36]]) {
+    const w = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.045, 14, 28), dark);
+    w.rotation.y = Math.PI / 2;
+    w.position.set(x, 0.13, z);
+    w.castShadow = true;
+    g.add(w, cyl(0.06, 0.06, 0.06, steel, x, 0.13, z, 16).rotateZ(Math.PI / 2));
   }
   // handle (points backward toward the pusher, -Z)
-  const h1 = box(0.05, 0.05, 0.9, dark, -0.3, 0.75, -0.75);
-  const h2 = box(0.05, 0.05, 0.9, dark, 0.3, 0.75, -0.75);
-  h1.rotation.x = h2.rotation.x = -0.7;
-  g.add(h1, h2, box(0.65, 0.05, 0.05, dark, 0, 1.05, -1.1));
+  for (const sx of [-0.3, 0.3]) {
+    const bar = capsule(0.022, 1.0, steel, sx, 0.74, -0.78);
+    bar.rotation.x = Math.PI / 2 - 0.7;
+    g.add(bar);
+  }
+  const grip = capsule(0.03, 0.66, dark, 0, 1.06, -1.14);
+  grip.rotation.z = Math.PI / 2;
+  g.add(grip);
   return g;
 }
 
 export function makeTrashBag() {
   const g = new THREE.Group();
-  const m = mat(0x1c1c1c, { roughness: 0.4 });
-  g.add(ball(0.3, m, 0, 0.28, 0, 1, 1.1, 1));
-  g.add(cyl(0.04, 0.09, 0.15, m, 0, 0.62, 0, 8));
+  const m = new THREE.MeshPhysicalMaterial({ color: 0x141414, roughness: 0.35, clearcoat: 0.5 });
+  const bag = blob(0.3, m, 0.1, 5);
+  bag.position.y = 0.28;
+  bag.scale.set(1, 1.12, 1);
+  g.add(bag);
+  g.add(cyl(0.035, 0.1, 0.16, m, 0, 0.63, 0, 16));
   return g;
 }
 
 export function makeTree(scale = 1) {
   const g = new THREE.Group();
-  g.add(cyl(0.2 * scale, 0.28 * scale, 2 * scale, mat(0x6b4a2b), 0, scale, 0, 8));
-  const leaves = mat(0x2f7a3a, { flatShading: true });
-  const c1 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.4 * scale, 0), leaves);
-  c1.position.y = 2.7 * scale;
-  c1.castShadow = true;
-  const c2 = new THREE.Mesh(new THREE.IcosahedronGeometry(1 * scale, 0), leaves);
-  c2.position.set(0.4 * scale, 3.6 * scale, 0.2 * scale);
-  c2.castShadow = true;
-  g.add(c1, c2);
+  const bark = mat(0x5e4228, { roughness: 1 });
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.3 * scale, 2.4 * scale, 20, 6), bark);
+  trunk.position.y = 1.2 * scale;
+  trunk.castShadow = true;
+  g.add(trunk);
+  for (const [a, tilt] of [[0.5, 0.7], [2.6, -0.6], [4.4, 0.55]]) {
+    const br = capsule(0.07 * scale, 1.1 * scale, bark, Math.cos(a) * 0.3 * scale, 2.3 * scale, Math.sin(a) * 0.3 * scale);
+    br.rotation.set(Math.sin(a) * tilt, 0, -Math.cos(a) * tilt);
+    g.add(br);
+  }
+  const greens = [0x2f7a3a, 0x3a8a42, 0x27682f, 0x44924a];
+  const clumps = [[0, 3.0, 0, 1.25], [0.75, 2.75, 0.3, 0.85], [-0.7, 2.8, -0.25, 0.9], [0.15, 2.7, -0.8, 0.8], [-0.2, 2.75, 0.8, 0.8], [0.25, 3.75, 0.1, 0.85]];
+  clumps.forEach(([x, y, z, r], i) => {
+    const c = blob(r * scale, mat(greens[i % greens.length], { roughness: 0.95 }), 0.14, i * 1.9 + scale * 10);
+    c.position.set(x * scale, y * scale, z * scale);
+    g.add(c);
+  });
   return g;
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildWorld, HOUSE } from './world.js';
 import { makeBen, animateWalk } from './models.js';
 import * as UI from './ui.js';
@@ -12,6 +13,8 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -20,12 +23,16 @@ const DUSK_SKY = new THREE.Color(0xf0a070);
 const NIGHT_SKY = new THREE.Color(0x0c1430);
 scene.background = DAY_SKY.clone();
 scene.fog = new THREE.Fog(scene.background, 90, 190);
+// Soft image-based lighting so paint, glass and metal have something to reflect.
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.45;
 
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 400);
 const hemi = new THREE.HemisphereLight(0xdfefff, 0x4a6b3a, 0.9);
 const sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.normalBias = 0.03;
 Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 150 });
 sun.shadow.bias = -0.0005;
 scene.add(hemi, sun, sun.target);
@@ -111,7 +118,7 @@ function panic() {
 
 G.init({ world, player, car, carry, dropCarried, enterCar, panic });
 const interactables = G.buildInteractables();
-if (import.meta.env.DEV) window.__ben = { S, player, car, world, enterCar, exitCar, dropCarried };
+if (import.meta.env.DEV) window.__ben = { S, player, car, world, ben, enterCar, exitCar, dropCarried, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
 
 // ---------------- Input ----------------
 const keys = {};
@@ -319,6 +326,7 @@ function updateLighting() {
   const night = 1 - day;
   for (const m of world.lampMats) m.emissiveIntensity = night * 1.5;
   world.windowMat.emissiveIntensity = night * 1.2;
+  scene.environmentIntensity = 0.12 + 0.33 * day;
 }
 
 function updateCamera(dt) {
@@ -345,6 +353,8 @@ function updateCamera(dt) {
     target.z + Math.cos(camYaw) * Math.cos(p) * d,
   );
   camera.lookAt(target.x, target.y + 1.2, target.z);
+  const dbg = import.meta.env.DEV && window.__ben?.look; // debug close-ups: { pos: [x,y,z], at: [x,y,z] }
+  if (dbg) { camera.position.set(...dbg.pos); camera.lookAt(...dbg.at); }
 }
 
 function updatePrompt() {
