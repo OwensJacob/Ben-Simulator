@@ -15,7 +15,7 @@ const now = () => ctx.currentTime;
 function gainNode(value, dest) {
   const g = ctx.createGain();
   g.gain.value = value;
-  g.connect(dest);
+  if (dest) g.connect(dest);
   return g;
 }
 
@@ -172,18 +172,153 @@ function makeEngine(baseFreq, cutoff) {
   return { out, a, b, chug };
 }
 
+// ---------------- The football broadcast ----------------
+// Everything on the TV goes through `tvIn`, which thins it out like a television speaker.
+let tvIn = null;
+let tvOut = null;
+
+/** The stadium: a low, steady roar that slowly swells and settles, not hiss. */
 function makeCrowd() {
-  const out = gainNode(0, sfxBus);
+  tvOut = gainNode(0, sfxBus);
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 220;
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 3600;
+  hp.connect(lp).connect(tvOut);
+  tvIn = hp;
+
   const src = ctx.createBufferSource();
   src.buffer = noiseBuf;
   src.loop = true;
-  const f = ctx.createBiquadFilter();
-  f.type = 'bandpass';
-  f.frequency.value = 900;
-  f.Q.value = 0.6;
-  src.connect(f).connect(out);
+  // Two soft bands (the body of the roar and a little air on top) behind a steep low-pass.
+  const body = ctx.createBiquadFilter();
+  body.type = 'bandpass';
+  body.frequency.value = 480;
+  body.Q.value = 0.9;
+  const air = ctx.createBiquadFilter();
+  air.type = 'bandpass';
+  air.frequency.value = 1300;
+  air.Q.value = 1.2;
+  const airGain = gainNode(0.25, null);
+  const roll = ctx.createBiquadFilter();
+  roll.type = 'lowpass';
+  roll.frequency.value = 1700;
+  const swell = gainNode(0.3, tvIn);
+  src.connect(body).connect(roll);
+  src.connect(air).connect(airGain).connect(roll);
+  roll.connect(swell);
+  // Two slow, unrelated wobbles so the crowd breathes.
+  for (const [rate, depth] of [[0.13, 0.1], [0.37, 0.06]]) {
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = rate;
+    const d = ctx.createGain();
+    d.gain.value = depth;
+    lfo.connect(d).connect(swell.gain);
+    lfo.start();
+  }
   src.start();
-  return { out };
+  return { out: tvOut, swell };
+}
+
+/** One syllable of commentary: a buzzy voice pitch pushed through a vowel-shaped filter. */
+function syllable(at, pitch, vowel, dur, vol) {
+  const o = ctx.createOscillator();
+  o.type = 'sawtooth';
+  o.frequency.setValueAtTime(pitch, at);
+  o.frequency.linearRampToValueAtTime(pitch * (0.9 + Math.random() * 0.25), at + dur);
+  const f1 = ctx.createBiquadFilter();
+  f1.type = 'bandpass';
+  f1.frequency.value = vowel[0];
+  f1.Q.value = 6;
+  const f2 = ctx.createBiquadFilter();
+  f2.type = 'bandpass';
+  f2.frequency.value = vowel[1];
+  f2.Q.value = 8;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(vol, at + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  o.connect(f1).connect(g);
+  o.connect(f2).connect(g);
+  g.connect(tvIn);
+  o.start(at);
+  o.stop(at + dur + 0.05);
+}
+
+const VOWELS = [[700, 1200], [400, 2000], [300, 2300], [500, 900], [350, 800], [600, 1700]];
+/** A commentator saying a sentence nobody can make out. `excited` raises his voice. */
+function commentary(excited = false) {
+  let at = now() + 0.05;
+  const words = 3 + Math.floor(Math.random() * (excited ? 4 : 6));
+  const base = (Math.random() < 0.5 ? 115 : 150) * (excited ? 1.35 : 1);
+  for (let w = 0; w < words; w++) {
+    const n = 1 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < n; i++) {
+      const dur = (excited ? 0.09 : 0.11) + Math.random() * 0.08;
+      syllable(at, base * (0.92 + Math.random() * 0.22), VOWELS[Math.floor(Math.random() * VOWELS.length)], dur, excited ? 0.5 : 0.32);
+      at += dur * 0.85;
+    }
+    at += 0.05 + Math.random() * 0.1;
+  }
+}
+
+/** The referee: a pea whistle, which is a high tone with a fast warble. */
+function whistle(long = false) {
+  const t = now();
+  const dur = long ? 0.9 : 0.35;
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  o.frequency.value = 2850;
+  const warble = ctx.createOscillator();
+  warble.frequency.value = 38;
+  const depth = ctx.createGain();
+  depth.gain.value = 180;
+  warble.connect(depth).connect(o.frequency);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.11, t + 0.02);
+  g.gain.setValueAtTime(0.11, t + dur - 0.06);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(tvIn);
+  o.start(t);
+  warble.start(t);
+  o.stop(t + dur + 0.05);
+  warble.stop(t + dur + 0.05);
+}
+
+/** The crowd rises for a big play, then settles. */
+function crowdRoar(size = 1) {
+  const g = loops.crowd.swell.gain;
+  const t = now();
+  g.setTargetAtTime(0.3 + 0.6 * size, t, 0.25);
+  g.setTargetAtTime(0.3, t + 1.2 + size, 0.9);
+}
+
+let tvVoiceIn = 1;
+let tvPlayIn = 4;
+/** Runs a few times a second while the game is on and Ben is in the house. */
+function tvTick() {
+  if (!ctx || ctx.state !== 'running' || !amb.tv || !amb.inside || held) return;
+  const dt = 0.3;
+  tvVoiceIn -= dt;
+  tvPlayIn -= dt;
+  if (tvVoiceIn <= 0) {
+    commentary();
+    tvVoiceIn = 2.2 + Math.random() * 3.5;
+  }
+  if (tvPlayIn <= 0) {
+    tvPlayIn = 7 + Math.random() * 8;
+    // A play: the snap count, the hit, then the whistle and the crowd's verdict.
+    const big = Math.random() < 0.35;
+    for (let i = 0; i < 2; i++) tone(150, 0.09, { type: 'square', vol: 0.12, slideTo: 110, delay: i * 0.28, dest: tvIn }); // "hut, hut"
+    noise(0.16, { vol: 0.4, filter: 'lowpass', freq: 500, delay: 1.1, dest: tvIn }); // pads
+    noise(0.1, { vol: 0.3, filter: 'bandpass', freq: 1400, q: 1.5, delay: 1.16, dest: tvIn });
+    setTimeout(() => { if (amb.tv && amb.inside && !held) { whistle(big); crowdRoar(big ? 1 : 0.35); } }, 2300);
+    setTimeout(() => { if (amb.tv && amb.inside && !held) commentary(big); }, 3000);
+    tvVoiceIn = 5.5;
+  }
 }
 
 const ramp = (param, value, time = 0.15) => param.setTargetAtTime(value, now(), time);
@@ -205,6 +340,7 @@ export function init() {
   loops.crowd = makeCrowd();
   setInterval(musicTick, 100);
   setInterval(ambientTick, 450);
+  setInterval(tvTick, 300);
 }
 
 /** Apply the player's volume settings (each 0..1) and mute switch. Safe to call before init(). */
@@ -244,7 +380,7 @@ export function setCar(on, speed) {
 export function setAmbient(state) {
   Object.assign(amb, state);
   if (!ctx) return;
-  ramp(loops.crowd.out.gain, amb.tv && amb.inside && !held ? 0.05 : 0, 0.5);
+  ramp(loops.crowd.out.gain, amb.tv && amb.inside && !held ? 0.55 : 0, 0.5);
   // Music is quieter outdoors at night and ducks under the TV.
   ramp(musicBus.gain, (held ? 0.14 : amb.tv && amb.inside ? 0.16 : 0.32) * vol.music, 0.4);
 }
@@ -279,10 +415,12 @@ export const sfx = {
   sputter: () => { for (let i = 0; i < 6; i++) noise(0.07, { vol: 0.2, filter: 'lowpass', freq: 300, delay: i * 0.085 + Math.random() * 0.02 }); },
   rev: () => tone(40, 0.7, { type: 'sawtooth', vol: 0.18, slideTo: 95 }),
   cut: () => noise(0.12, { vol: 0.08, filter: 'bandpass', freq: 3000, q: 0.7, slideTo: 1200 }),
+  // The big game: the stadium erupts and the commentator loses it.
   cheer: () => {
-    noise(2.6, { vol: 0.28, filter: 'bandpass', freq: 700, q: 0.5, slideTo: 1500, attack: 0.5 });
-    tone(1900, 0.5, { vol: 0.05, slideTo: 2600, delay: 0.5 });
-    tone(2300, 0.4, { vol: 0.04, slideTo: 1800, delay: 1.2 });
+    if (!ctx) return;
+    crowdRoar(1);
+    commentary(true);
+    setTimeout(() => { if (ctx) commentary(true); }, 1400);
   },
   // A woman says hi: a tense little stab
   gasp: () => { tone(622, 0.35, { type: 'sawtooth', vol: 0.05 }); tone(659, 0.35, { type: 'sawtooth', vol: 0.05 }); },
@@ -297,6 +435,8 @@ export const sfx = {
   splash: () => { noise(0.7, { vol: 0.5, filter: 'lowpass', freq: 2400, slideTo: 300 }); noise(0.25, { vol: 0.3, filter: 'highpass', freq: 3000 }); tone(180, 0.4, { vol: 0.25, slideTo: 50 }); },
   flush: () => { noise(1.8, { vol: 0.22, filter: 'lowpass', freq: 1600, slideTo: 180, attack: 0.05 }); tone(180, 1.2, { vol: 0.05, slideTo: 60, delay: 0.3 }); },
   key: () => noise(0.025, { vol: 0.07, filter: 'bandpass', freq: 2400 + Math.random() * 1200, q: 2 }),
+  dig: () => { noise(0.16, { vol: 0.22, filter: 'lowpass', freq: 500 }); noise(0.22, { vol: 0.1, filter: 'bandpass', freq: 2600, q: 2, slideTo: 1200, delay: 0.02 }); tone(70, 0.14, { vol: 0.16, slideTo: 40 }); },
+  toss: () => { noise(0.3, { vol: 0.09, filter: 'bandpass', freq: 900, q: 0.8, slideTo: 300, delay: 0.05 }); },
   loot: () => [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.3, { type: 'triangle', vol: 0.08, delay: i * 0.07 })),
   heart: () => [659, 880, 1319].forEach((f, i) => tone(f, 0.35, { vol: 0.07, delay: i * 0.09 })),
   yelp: () => { tone(500, 0.35, { type: 'sawtooth', vol: 0.07, slideTo: 1300 }); tone(1300, 0.4, { type: 'sawtooth', vol: 0.05, slideTo: 700, delay: 0.33 }); },

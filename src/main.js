@@ -160,6 +160,10 @@ function carry(kind) {
     player.anim = { t: 0, update: updatePullStart, pulls: 0 };
     placeMower(0, false);
     UI.toast(`Ben: "${line('mowerStart')}"`);
+  } else if (kind === 'shovel') {
+    ben.group.add(world.shovel);
+    sfx.holster();
+    UI.toast(`Ben: "${G.shovelLine()}"`);
   } else if (kind === 'laundry') {
     world.laundry.visible = false;
     world.carriedLaundry.visible = true;
@@ -182,6 +186,10 @@ function dropCarried(returnHome) {
     ben.group.rotation.x = 0;
     ben.head.rotation.x = 0;
     player.lean = 0;
+  } else if (player.carrying === 'shovel') {
+    world.plantShovel(player.pos.x, world.groundAt(player.pos.x, player.pos.z), player.pos.z);
+    ben.armL.rotation.y = ben.armR.rotation.y = 0;
+    sfx.thud();
   } else if (player.carrying === 'laundry') {
     world.carriedLaundry.visible = false;
     world.shelfClothes.visible = true;
@@ -327,6 +335,87 @@ function updatePullStart(dt) {
   if (a.pulls === 0 && u > 0.3) { a.pulls = 1; sfx.sputter(); UI.say(mowerAnchor, '*sputter... cough*'); }
   if (a.pulls === 1 && u > 0.66) { a.pulls = 2; sfx.sputter(); sfx.rev(); UI.say(mowerAnchor, 'VRRRRRMMMM'); }
   if (u >= 1) { player.anim = null; player.lean = bend; }
+}
+
+// ---------------- Digging ----------------
+/** The cell Ben would dig next: the one in front of him, unless it is already lower than where he stands. */
+function digTarget() {
+  const here = player.pos;
+  const fx = here.x + Math.sin(player.heading) * 0.95;
+  const fz = here.z + Math.cos(player.heading) * 0.95;
+  const max = world.yard.max * world.yard.step;
+  const own = world.holeDepthAt(here.x, here.z);
+  if (world.inYard(fx, fz)) {
+    const front = world.holeDepthAt(fx, fz);
+    if (front <= own && front < max) return { x: fx, z: fz, front: true };
+  }
+  if (world.inYard(here.x, here.z) && own < max) return { x: here.x, z: here.z, front: false };
+  return null;
+}
+
+function dig() {
+  const target = digTarget();
+  if (!target) { UI.toast('Ben: "That is as deep as it goes. I have hit something that is not dirt."'); return; }
+  if (S.energy <= 2) { UI.toast('Ben: "Too tired. Even for digging. That is how you know it is serious."'); return; }
+  player.anim = { t: 0, update: updateDig, target, time: S.buzz > 0 ? 1.15 : 1.6, struck: false, tossed: false, depth: null };
+}
+
+const DIRT = [0x6b4a2e, 0x7a5636, 0x54391f, 0x8a6a45];
+function updateDig(dt) {
+  const a = player.anim;
+  a.t += dt;
+  const u = Math.min(1, a.t / a.time);
+  const sm = THREE.MathUtils.smoothstep;
+  const raise = sm(u, 0, 0.2) * (1 - sm(u, 0.2, 0.34)); // shovel lifted
+  const plunge = sm(u, 0.24, 0.36) * (1 - sm(u, 0.58, 0.72)); // blade driven in, back bent
+  const toss = sm(u, 0.62, 0.8) * (1 - sm(u, 0.9, 1)); // heave it up and away
+  const bend = 0.1 + 0.52 * plunge - 0.14 * toss;
+  animateWalk(ben, 0, 0);
+  ben.group.position.copy(player.pos);
+  ben.group.rotation.set(bend, player.heading + 0.45 * toss, 0);
+  // A wide stance, front foot forward; the legs stay planted while the back bends.
+  ben.legL.rotation.x = -bend - 0.32;
+  ben.legR.rotation.x = -bend + 0.3;
+  ben.kneeL.rotation.x = 0.22 + 0.3 * plunge;
+  ben.kneeR.rotation.x = 0.2 + 0.2 * plunge;
+  ben.head.rotation.x = 0.28 * plunge - 0.22 * toss;
+  // The shovel, in Ben's own frame: held ready, driven down, then swung up level.
+  const sh = world.shovel;
+  const y = 1.14 + 0.2 * raise - 0.06 * plunge + 0.1 * toss;
+  const z = 0.36 + 0.04 * plunge - 0.06 * toss;
+  const rx = -0.45 + 0.2 * plunge - 1.3 * toss;
+  sh.position.set(0.12, y, z);
+  sh.rotation.set(rx, 0, 0.5 * toss);
+  // Right hand low on the shaft, left hand on the D-grip.
+  reachTo(ben.armR, ben.elbowR, 0.14, y, z);
+  reachTo(ben.armL, ben.elbowL, 0.1, y + 0.47 * Math.cos(rx), z + 0.47 * Math.sin(rx));
+
+  if (!a.struck && u > 0.36) {
+    a.struck = true;
+    sfx.dig();
+    a.depth = world.digAt(a.target.x, a.target.z);
+    const floor = -world.holeDepthAt(a.target.x, a.target.z) + 0.1;
+    for (let i = 0; i < 10; i++) {
+      spawn(_v.set(a.target.x + (Math.random() - 0.5) * 0.6, floor, a.target.z + (Math.random() - 0.5) * 0.6), (Math.random() - 0.5) * 2, 1 + Math.random() * 2, (Math.random() - 0.5) * 2, DIRT[i % DIRT.length], 0.5 + Math.random() * 0.3, 0.06 + Math.random() * 0.07, 12);
+    }
+  }
+  if (!a.tossed && u > 0.74) {
+    a.tossed = true;
+    sfx.toss();
+    // The spadeful flies off to Ben's left.
+    const side = player.heading + Math.PI / 2;
+    for (let i = 0; i < 16; i++) {
+      const out = 2.2 + Math.random() * 2.2;
+      spawn(_v.set(player.pos.x + Math.sin(player.heading) * 0.5, player.pos.y + 1.2, player.pos.z + Math.cos(player.heading) * 0.5), Math.sin(side) * out + (Math.random() - 0.5), 3 + Math.random() * 2.5, Math.cos(side) * out + (Math.random() - 0.5), DIRT[i % DIRT.length], 0.9 + Math.random() * 0.5, 0.07 + Math.random() * 0.09, 12);
+    }
+  }
+  if (u >= 1) {
+    player.anim = null;
+    ben.group.rotation.set(0, player.heading, 0);
+    ben.head.rotation.x = 0;
+    G.dug(a.depth);
+    if (keys.KeyE && !UI.isBusy() && !S.over && digTarget() && S.energy > 2) dig(); // hold E to keep going
+  }
 }
 
 function enterCar() {
@@ -664,7 +753,7 @@ function playWoW(onDone) {
   });
 }
 
-G.init({ reviveNeighbors: () => { for (const n of world.npcs) if (n.friendly && n.down && n.down.dead) respawn(n); }, equip, swoon, world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat, shower, poop, playWoW });
+G.init({ dig, reviveNeighbors: () => { for (const n of world.npcs) if (n.friendly && n.down && n.down.dead) respawn(n); }, equip, swoon, world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV, eat, shower, poop, playWoW });
 const interactables = G.buildInteractables();
 
 // Speech-bubble anchors: a point just above each character's head.
@@ -868,6 +957,27 @@ function finishDrown(inCar) {
     : 'Ben walked into the lake. He never learned to swim; the pool had girls at it. Mom is keeping his room exactly as it was.', 'drowned');
 }
 
+/** The parked sedan is solid: push a walker of radius `r` out of its body, whichever way it is facing. */
+function aroundCar(p, r) {
+  if (Math.abs(p.y - car.pos.y) > 1.2) return; // one of them is down the hole
+  const sin = Math.sin(car.heading);
+  const cos = Math.cos(car.heading);
+  const dx = p.x - car.pos.x;
+  const dz = p.z - car.pos.z;
+  const side = dx * cos - dz * sin; // across the car
+  const along = dx * sin + dz * cos; // nose to tail
+  const overSide = 0.95 + r - Math.abs(side);
+  const overAlong = 2.3 + r - Math.abs(along);
+  if (overSide <= 0 || overAlong <= 0) return;
+  // Leave by the nearest face.
+  let s = side;
+  let a = along;
+  if (overSide < overAlong) s += Math.sign(side || 1) * overSide;
+  else a += Math.sign(along || 1) * overAlong;
+  p.x = car.pos.x + s * cos + a * sin;
+  p.z = car.pos.z - s * sin + a * cos;
+}
+
 function resolve(p, r) {
   let hit = false;
   for (const c of world.colliders) {
@@ -948,6 +1058,7 @@ function updateOnFoot(dt) {
   if (armed()) player.heading = angleLerp(player.heading, camYaw + Math.PI, Math.min(1, dt * 18));
   player.moving = moving;
   resolve(player.pos, 0.4);
+  aroundCar(player.pos, 0.4);
   atEdge(player.pos, dt);
   drownCheck(player.pos, false);
   player.pos.y = THREE.MathUtils.lerp(player.pos.y, world.groundAt(player.pos.x, player.pos.z), Math.min(1, dt * 18)); // step up onto curbs
@@ -975,8 +1086,14 @@ function updateOnFoot(dt) {
     ben.elbowL.rotation.x = ben.elbowR.rotation.x = -1.45;
   } else if (player.carrying === 'trash') {
     ben.armR.rotation.x = 0;
+  } else if (player.carrying === 'shovel') {
+    // Carried upright in the right hand, like a staff.
+    const sh = world.shovel;
+    sh.position.set(0.31, 1.02 + Math.abs(Math.sin(player.walkT)) * 0.02 * (moving ? 1 : 0), 0.14);
+    sh.rotation.set(0.1, 0, 0);
+    reachTo(ben.armR, ben.elbowR, 0.33, 1.0, 0.14);
   }
-  if (player.carrying) G.labor(dt, player.carrying);
+  if (player.carrying && player.carrying !== 'shovel') G.labor(dt, player.carrying); // digging is not labor. Digging is joy.
 
   ben.group.position.copy(player.pos);
   // Jumping: rise and fall under gravity, arms thrown up and knees tucked while airborne.
@@ -1350,6 +1467,7 @@ function equip(kind) {
 }
 
 function cycleWeapon() {
+  if (player.carrying === 'shovel' && !player.anim && !player.inCar) { dropCarried(false); return; }
   if (player.inCar || player.anim || player.carrying) return;
   const owned = Object.keys(WEAPONS).filter((k) => S.weapons[k]);
   if (!owned.length) { UI.toast('Ben: "I have nothing to draw. Big Al\'s is across the street."'); return; }
@@ -1510,6 +1628,7 @@ function updateWeapons(dt) {
 
 /** Arm pose while a weapon is out. Called after the walk, run and jump poses. */
 function poseWeapon() {
+  if (player.carrying === 'shovel') return; // the shovel has its own grip
   ben.armL.rotation.y = 0;
   ben.armR.rotation.y = 0;
   const kind = player.weapon;
@@ -1721,7 +1840,7 @@ function updateCamera(dt) {
   const side = player.inCar ? 0 : 0.65 - THREE.MathUtils.clamp((d - 4) / 20, 0, 1) * 0.3;
   const tx = target.x - Math.cos(camYaw) * side;
   const tz = target.z + Math.sin(camYaw) * side;
-  const ty = Math.max(target.y, 0) + (player.inCar ? 1.2 : 1.55); // stays at the surface while something sinks
+  const ty = (drowning ? Math.max(target.y, 0) : target.y) + (player.inCar ? 1.2 : 1.55); // stays at the surface while something sinks
   const lift = player.inCar ? 0 : Math.max(0, d - 4) * 0.2; // the camera rises as it pulls back
   camera.position.set(
     tx + Math.sin(camYaw) * Math.cos(p) * d,
@@ -1816,6 +1935,7 @@ function loop() {
   world.car.group.position.copy(car.pos);
   world.car.group.rotation.y = car.heading;
   world.setTV(G.footballOn());
+  world.updateWater(performance.now() / 1000);
   updateLighting();
   // Menus and the pause screen need the cursor back; afterwards it is captured again.
   const needCursor = !started || S.over || UI.isBusy() || Pause.isPaused();

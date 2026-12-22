@@ -189,12 +189,14 @@ function sculptHead(x, y0, z0, face = true) {
     z *= 1 - 0.06 * Math.pow(-t, 1.6);
   }
   if (z > 0) z *= 0.93;
-  // Below the jaw at the front and below the skull base at the back, tuck in towards the neck.
-  const back = smooth(-z, -0.03, 0.09);
-  const base = -0.2 + 0.125 * back;
-  const tuck = smooth(base - y, 0, 0.05);
+  // Under the jaw the head tucks in towards the throat. The back is left alone: the skull's
+  // own curve runs down from the crown, round the occiput and into the nape.
+  const back = smooth(-z, -0.03, 0.06);
+  const tuck = smooth(-0.2 - y, 0, 0.05) * (1 - back);
   x *= 1 - 0.42 * tuck;
-  z *= 1 - (0.5 - 0.15 * back) * tuck;
+  z *= 1 - 0.5 * tuck;
+  // A slight bulge at the back of the skull, above the nape.
+  if (z < 0) z -= 0.012 * Math.exp(-(((y - 0.02) / 0.09) ** 2)) * smooth(-z, 0.04, 0.14);
   if (face && z > 0) {
     const ax = Math.abs(x);
     const g = (cx, cy, rx, ry) => Math.exp(-(((ax - cx) / rx) ** 2) - ((y - cy) / ry) ** 2);
@@ -217,7 +219,7 @@ function sculptHead(x, y0, z0, face = true) {
 }
 
 /** Height of the hairline at an angle round the head (0 = straight ahead, pi = the back). */
-const HAIRLINE = [[0, 0.172], [0.7, 0.168], [1.0, 0.09], [1.18, -0.02], [1.32, -0.02], [1.42, 0.045], [1.8, 0.045], [2.0, -0.06], [2.4, -0.13], [3.2, -0.13]];
+const HAIRLINE = [[0, 0.172], [0.7, 0.168], [1.0, 0.09], [1.18, -0.02], [1.32, -0.02], [1.42, 0.045], [1.8, 0.045], [2.0, -0.06], [2.35, -0.115], [2.8, -0.15], [3.2, -0.158]];
 function hairlineAt(angle) {
   const a = Math.abs(angle);
   for (let i = 1; i < HAIRLINE.length; i++) {
@@ -227,7 +229,7 @@ function hairlineAt(angle) {
       return y0 + (y1 - y0) * ((a - a0) / (a1 - a0));
     }
   }
-  return -0.13;
+  return -0.158;
 }
 
 /** Short cropped hair: a cap that follows the skull and thins to nothing at the hairline. */
@@ -238,7 +240,8 @@ function makeHairCap(hairMat) {
   for (let i = 0; i < p.count; i++) {
     const [x, y, z] = sculptHead(p.getX(i), p.getY(i), p.getZ(i), false);
     const angle = Math.atan2(x, z);
-    const fray = Math.sin(angle * 37) * 0.004 + Math.sin(angle * 91 + 1.3) * 0.003;
+    const nape = smooth(Math.abs(angle), 1.9, 2.5); // the neckline is the most ragged part
+    const fray = (Math.sin(angle * 37) * 0.004 + Math.sin(angle * 91 + 1.3) * 0.003) * (1 + 1.6 * nape);
     const d = y - hairlineAt(angle) - fray;
     above[i] = d;
     const tuft = Math.sin(x * 190 + y * 70) * Math.sin(z * 170 - y * 110) * 0.0025;
@@ -530,8 +533,10 @@ export function makeHumanoid(o = {}) {
   // Torso: a lathed profile (hem, waist, chest, shoulders, neck hole), squashed front-to-back.
   const belly = o.belly ? 0.022 : 0;
   const profile = [
-    [0.166, 0.89], [0.172 + belly, 0.96], [0.166 + belly, 1.08], [0.176, 1.22],
-    [0.19, 1.34], [0.192, 1.42], [0.168, 1.49], [0.1, 1.535], [0.058, 1.555],
+    // A straight hem, then waist and chest, then shoulders that slope up into the neck. The
+    // top stays narrower than the arms' pivots, so the deltoids form the shoulder line.
+    [0.15, 0.872], [0.168 + belly, 0.882], [0.172 + belly, 0.96], [0.166 + belly, 1.08], [0.172, 1.22],
+    [0.18, 1.34], [0.176, 1.41], [0.158, 1.468], [0.112, 1.518], [0.066, 1.548],
   ].map(([r, y]) => new THREE.Vector2(r, y));
   const torsoGeo = new THREE.LatheGeometry(new THREE.SplineCurve(profile).getPoints(48), 64);
   torsoGeo.rotateY(Math.PI); // put the lathe seam at the back
@@ -552,7 +557,19 @@ export function makeHumanoid(o = {}) {
   const collar = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.012, 12, 32), shirt);
   collar.rotation.x = Math.PI / 2;
   collar.position.y = 1.553;
+  if (o.photoHead) {
+    // Ben's neck is thicker and set further back, so his collar sits round it.
+    // It is an oval that rests on the top of the shirt all the way round, back included.
+    collar.scale.set(1.29, 1.1, 1.25);
+    collar.position.set(0, 1.542, -0.004);
+  }
   g.add(collar);
+  // Shoulder slopes (the shirt over the trapezius), from the base of the neck out to each arm.
+  for (const side of [-1, 1]) {
+    const slope = ball(0.07, shirt, side * 0.14 * w, 1.452, -0.012, 1.75, 0.5, 1.0 * w);
+    slope.rotation.z = -side * 0.24;
+    g.add(slope);
+  }
 
   // Arms: shoulder pivot -> upper arm -> elbow pivot -> forearm -> hand
   const shoulderY = 1.44;
@@ -560,13 +577,17 @@ export function makeHumanoid(o = {}) {
   const foreLen = 0.26;
   const mkArm = (side) => {
     const shoulder = limbPivot(side * 0.243 * w, shoulderY);
-    shoulder.add(ball(0.062, shirt, 0, 0, 0)); // deltoid
+    shoulder.add(ball(0.069, shirt, -side * 0.008, 0.004, 0, 1, 0.96, 1)); // deltoid
     if (o.shortSleeves) {
       shoulder.add(segment(0.054, 0.046, upperLen, skin));
-      const sleeve = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.061, 0.17, 28, 1, true), shirt));
-      sleeve.material = shirt;
-      sleeve.position.y = -0.08;
+      // The sleeve hangs from the deltoid and flares a touch at its open end.
+      const sleeve = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.068, 0.19, 28, 1, true), shirt));
+      sleeve.position.y = -0.1;
       shoulder.add(sleeve);
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.0045, 8, 28), shirt);
+      cuff.rotation.x = Math.PI / 2;
+      cuff.position.y = -0.193;
+      shoulder.add(cuff);
     } else {
       shoulder.add(segment(0.058, 0.05, upperLen, shirt));
     }
@@ -585,7 +606,20 @@ export function makeHumanoid(o = {}) {
   const AR = mkArm(1);
   g.add(AL.shoulder, AR.shoulder);
 
-  g.add(cyl(o.photoHead ? 0.062 : 0.05, o.photoHead ? 0.072 : 0.056, 0.13, skin, 0, 1.588, o.photoHead ? -0.004 : 0)); // neck
+  if (o.photoHead) {
+    // Neck: widest at the collar, narrower under the skull, and leaning forward
+    // the way a neck does, from between the shoulder blades up to the head.
+    const neckProfile = [[0.058, -0.05], [0.06, 0], [0.058, 0.03], [0.0555, 0.065], [0.0555, 0.1], [0.057, 0.13]]
+      .map(([r, y]) => new THREE.Vector2(r, y));
+    const neckGeo = new THREE.LatheGeometry(new THREE.SplineCurve(neckProfile).getPoints(24), 40);
+    neckGeo.scale(1, 1, 0.96);
+    const neck = shadowed(new THREE.Mesh(neckGeo, skin));
+    neck.position.set(0, 1.55, -0.007);
+    neck.rotation.x = 0.11;
+    g.add(neck);
+  } else {
+    g.add(cyl(0.05, 0.056, 0.12, skin, 0, 1.59, 0)); // neck
+  }
 
   // Heads are modeled large and scaled down to a believable size.
   const HEAD_SCALE = o.photoHead ? 0.6 : 0.66;
@@ -1030,5 +1064,41 @@ export function makeRocket() {
   flame.rotation.x = -Math.PI / 2;
   flame.position.z = -0.42;
   g.add(body, nose, flame);
+  return g;
+}
+
+/**
+ * A round-point shovel. The origin is where the lower hand grips the shaft; the handle runs
+ * up +Y to a D-grip and the blade is at the bottom, its tip 0.85 below the origin.
+ */
+export function makeShovel() {
+  const g = new THREE.Group();
+  const wood = mat(0xb08a55, { roughness: 0.8 });
+  const steel = mat(0x8d949c, { roughness: 0.35, metalness: 0.8 });
+  g.add(cyl(0.018, 0.02, 1.08, wood, 0, -0.02, 0, 12)); // shaft, from -0.56 to +0.52
+  // D-grip
+  const grip = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.013, 10, 20), wood);
+  grip.position.y = 0.57;
+  grip.scale.set(1, 0.85, 1);
+  grip.rotation.y = Math.PI / 2;
+  grip.castShadow = true;
+  g.add(grip);
+  // Socket and blade: a slightly dished plate that narrows to a point
+  g.add(cyl(0.024, 0.03, 0.12, steel, 0, -0.56, 0, 12));
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.1, 0);
+  shape.lineTo(0.1, 0);
+  shape.lineTo(0.105, -0.14);
+  shape.quadraticCurveTo(0.08, -0.27, 0, -0.3);
+  shape.quadraticCurveTo(-0.08, -0.27, -0.105, -0.14);
+  shape.lineTo(-0.1, 0);
+  const bladeGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.008, bevelEnabled: false, curveSegments: 10 });
+  const bp = bladeGeo.attributes.position;
+  for (let i = 0; i < bp.count; i++) bp.setZ(i, bp.getZ(i) + (bp.getX(i) / 0.1) ** 2 * 0.03); // dish it
+  bladeGeo.computeVertexNormals();
+  const blade = new THREE.Mesh(bladeGeo, steel);
+  blade.position.set(0, -0.55, -0.012);
+  blade.castShadow = true;
+  g.add(blade);
   return g;
 }

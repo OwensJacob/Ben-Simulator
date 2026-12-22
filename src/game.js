@@ -30,6 +30,10 @@ export const S = {
   missedWork: 0,
   choresDone: 0,
   spent: 0,
+  earned: 0, // from the neighbors and from the hole
+  dug: 0, // spadefuls
+  found: {}, // one-off treasures already dug up
+  jobsDone: 0,
   upgrades: { keyboard: false, chair: false, mower: false },
   weapons: { pistol: false, shotgun: false, rpg: false },
   over: false,
@@ -189,6 +193,7 @@ export function gameOver(title, why, kind = 'kicked') {
       [String(S.choresDone), S.choresDone === 1 ? 'chore done' : 'chores done'],
       [`$${S.spent.toFixed(2)}`, 'spent (he remembers every cent)'],
       [String(S.hits ?? 0), (S.hits ?? 0) === 1 ? 'pedestrian flattened' : 'pedestrians flattened'],
+      [`${(S.dug * 0.5).toFixed(0)} m³`, 'of back yard dug up'],
     ],
   });
 }
@@ -234,6 +239,131 @@ function completeChore() {
   addStat('stress', 5);
   UI.toast(pick(['Mom: "Thank you, sweetie! See, that wasn\'t so bad."', 'Mom: "My hero!"', 'Dad: "Nice work, son. Grab a beer, you earned it."']), 'mom');
   UI.toast(`Ben: "${line('choreDone')}"`);
+}
+
+// ---------------- The hole ----------------
+const SHOVEL_LINES = ['Oh yes. Hello, old friend.', 'Now THIS is the only exercise I respect.', 'Time to dig a hole. No reason. The best reason.', 'A man, a shovel, a yard. Perfect.'];
+export const shovelLine = () => pick(SHOVEL_LINES);
+const DIG_LINES = [
+  'Look at that. That is a HOLE.',
+  'Deeper. It has to be deeper.',
+  'This is not labor. This is a calling.',
+  'I could do this all day. I might.',
+  'Every hole is a little bit of nothing that I made.',
+  'Mom says it is a hazard. Mom does not understand holes.',
+  'IT is fine. But have you ever dug a really good hole?',
+  'Nice clean edges. Beautiful.',
+  'If I keep going I will reach the neighbors. From below. Too far. Stop there.',
+];
+const BEER_DIG_LINES = ['Beer and a hole. This is the life.', 'Beer makes the dirt lighter. That is science.', 'I dig better with a buzz. Everyone says so. I say so.'];
+/** Things in the dirt. `min` is the depth in metres they start turning up at; `once` ones are unique. */
+const TREASURES = [
+  { w: 6, min: 0.5, text: 'a bottle cap. Into the collection it goes.', fun: 2 },
+  { w: 5, min: 0.5, text: 'a handful of old coins', money: [3, 12] },
+  { w: 3, min: 0.5, text: 'a worm. Ben names him Gary and puts him back.', fun: 4 },
+  { w: 4, min: 1, text: 'a can of beer from 1997. Still cold, somehow. He drinks it.', fun: 8, buzz: 60 },
+  { w: 3, min: 1, key: 'ring', text: "Dad's wedding ring, missing since 2004", patience: 15, say: 'Dad: "You FOUND it? Son, I told your mother a raccoon took it. Keep digging."', who: 'mom' },
+  { w: 3, min: 1.5, key: 'n64', text: 'a Nintendo 64 cartridge. It still has his save file on it.', money: [45, 45], fun: 8 },
+  { w: 3, min: 2, key: 'capsule', text: 'the time capsule he buried in 1998. The holographic card is in there.', money: [80, 80], fun: 6 },
+  { w: 2, min: 2.5, text: 'a fossil. Possibly a dinosaur. Possibly a chicken.', money: [60, 140] },
+  { w: 2, min: 3, key: 'fibre', text: "the cable company's fibre line. The whole street just lost internet.", stress: 12, patience: -5, bad: true },
+  { w: 2, min: 3.5, text: 'an old jar of silver dollars', money: [90, 160] },
+  { w: 2, min: 5, key: 'chest', text: 'a PIRATE CHEST. In a suburban back yard. Do not ask questions.', money: [500, 500], fun: 20 },
+  { w: 1, min: 6, key: 'gpu', text: 'a graphics card, mint, still in its anti-static bag. The hole provides.', fun: 30, stress: -20 },
+];
+
+/** Called when a spadeful comes out. `depth` is how deep that spot now is, or null if it could not be dug. */
+export function dug(depth) {
+  if (depth == null) return;
+  const buzzed = S.buzz > 0;
+  S.dug++;
+  addStat('energy', buzzed ? -0.5 : -0.9);
+  addStat('hygiene', -0.7);
+  addStat('fun', buzzed ? 3.5 : 2.2);
+  addStat('stress', buzzed ? -2 : -1.2);
+  if (S.dug === 1) UI.toast('Ben loves digging holes. Nobody knows why. Ben does not know why.');
+  if (S.dug === 12) UI.toast('Mom: "Benjamin! What are you doing to my yard?!"', 'mom');
+  if (S.dug === 13) UI.toast('Dad: "Leave him, Carol. He\'s outside. He\'s moving. Let the boy dig."');
+  if (S.dug === 150) UI.toast('Mom: "It is a very nice hole, sweetie. Please stop."', 'mom');
+  if (S.dug % 7 === 0) UI.toast(`Ben: "${pick(buzzed && Math.random() < 0.5 ? BEER_DIG_LINES : DIG_LINES)}"`);
+
+  // Deeper dirt is richer.
+  if (Math.random() > Math.min(0.3, 0.07 + depth * 0.03)) return;
+  const pool = TREASURES.filter((t) => depth >= t.min && !(t.key && S.found[t.key]));
+  let roll = Math.random() * pool.reduce((sum, t) => sum + t.w, 0);
+  const t = pool.find((item) => (roll -= item.w) < 0);
+  if (!t) return;
+  if (t.key) S.found[t.key] = true;
+  const cash = t.money ? Math.round(t.money[0] + Math.random() * (t.money[1] - t.money[0])) : 0;
+  if (cash) { S.money += cash; S.earned += cash; }
+  if (t.fun) addStat('fun', t.fun);
+  if (t.stress) addStat('stress', t.stress);
+  if (t.patience) addStat('patience', t.patience);
+  if (t.buzz) S.buzz = Math.max(S.buzz, 0) + t.buzz;
+  if (t.bad) sfx.bump(); else sfx.loot();
+  UI.toast(`⛏️ Ben dug up ${t.text}${cash ? ` Worth $${cash}.` : ''}`, t.bad ? 'bad' : 'good');
+  if (t.say) UI.toast(t.say);
+}
+
+// ---------------- Odd jobs for the neighbors ----------------
+/** `it` jobs are the kind Ben is good at; the rest are physical. Pay is what she insists on. */
+const NEIGHBOR_JOBS = [
+  { key: 'wifi', label: 'Fix her Wi-Fi', mins: 40, pay: 35, it: true, done: 'Ben fixed the Wi-Fi. It was unplugged. He took forty minutes so it would look hard.' },
+  { key: 'pc', label: 'Set up her new computer', mins: 90, pay: 60, it: true, done: 'Ben set up the computer and removed eleven toolbars it somehow already had.' },
+  { key: 'printer', label: 'Make her printer work', mins: 60, pay: 45, it: true, stress: 8, done: 'Ben defeated the printer. Nobody defeats a printer. It will be back.' },
+  { key: 'phone', label: 'Move her photos to her new phone', mins: 30, pay: 25, it: true, done: 'Ben moved 14,000 photos. He did not look at any of them. He looked at one. It was a cat.' },
+  { key: 'mow', label: 'Mow her lawn', mins: 90, pay: 50, done: 'Ben mowed a lawn that was not even his. Voluntarily. For her.' },
+  { key: 'groceries', label: 'Carry her groceries in', mins: 20, pay: 15, done: 'Ben carried every bag in one trip. His arms will never forgive him.' },
+  { key: 'gutters', label: 'Clean out her gutters', mins: 120, pay: 70, done: 'Ben cleaned the gutters. He was on a ladder. He does not want to talk about the ladder.' },
+  { key: 'couch', label: 'Move her couch upstairs', mins: 60, pay: 55, done: 'Ben got the couch up the stairs. He said "pivot" and nobody laughed. Worth it anyway.' },
+  { key: 'weeds', label: 'Pull the weeds in her garden', mins: 75, pay: 40, done: 'Ben pulled weeds for over an hour. Some of them were probably flowers.' },
+  { key: 'fence', label: 'Paint her fence', mins: 150, pay: 85, done: 'Ben painted the fence. And his shoes. And, somehow, the back of his neck.' },
+];
+const JOB_THANKS = ['Thank you so much, Ben! You\'re a lifesaver!', 'You\'re the best, Ben! Here, I insist.', 'I don\'t know what I\'d do without you next door!', 'Ben, you\'re amazing! Take it, please!'];
+
+/** Each neighbor has three jobs a day, picked from the day and her name so they stay put. */
+function jobsFor(n) {
+  if (n.jobsDay !== S.dayCount) {
+    n.jobsDay = S.dayCount;
+    const start = (S.dayCount * 3 + [...n.name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0)) % NEIGHBOR_JOBS.length;
+    n.jobs = [0, 3, 7].map((step) => ({ job: NEIGHBOR_JOBS[(start + step) % NEIGHBOR_JOBS.length], done: false }));
+  }
+  return n.jobs;
+}
+
+function neighborJobsMenu(n) {
+  const jobs = jobsFor(n);
+  const left = jobs.filter((j) => !j.done);
+  UI.menu(`Help ${n.name}`, left.length ? `${n.name}: "Oh! Actually, if you have time... I'll pay you, of course!"` : `${n.name}: "You've done everything, Ben! Come back tomorrow, okay?"`, jobs.map((j) => {
+    const { job } = j;
+    const tired = !job.it && S.energy < 20;
+    return {
+      label: j.done ? `${job.label} ✓` : `${job.label} · +$${job.pay}`,
+      sub: j.done ? 'Done for today' : tired ? 'Ben is too tired for physical work' : `${fmtDur(job.mins)} · ${job.it ? 'IT work: Fun +' : 'Physical labor: Energy −− · Hygiene −'}`,
+      disabled: j.done || tired,
+      act: () => activity(job.mins, () => {
+        j.done = true;
+        S.jobsDone++;
+        S.money += job.pay;
+        S.earned += job.pay;
+        n.chatAt = S.dayCount * 1440 + S.minutes;
+        if (job.it) {
+          addStat('fun', 10);
+          addStat('energy', -job.mins / 20);
+          addStat('stress', job.stress ?? -4);
+        } else {
+          addStat('energy', -job.mins / 5);
+          addStat('hygiene', -job.mins / 6);
+          addStat('stress', job.mins / 15);
+          addStat('fun', 5); // she was there
+        }
+        sfx.buy();
+        api.swoon();
+        UI.toast(`${n.name}: "${pick(JOB_THANKS)}" (+$${job.pay})`, 'good');
+        if (!job.it) UI.toast(`Ben: "${pick(['I would have done it for free. I would have PAID.', 'Physical labor. For her. I contain multitudes.', 'My back is ruined and I have never been happier.'])}"`);
+      }, job.done),
+    };
+  }));
 }
 
 const GRUMBLES = [
@@ -440,6 +570,10 @@ function neighborMenu(n) {
         addStat('stress', -15);
         api.swoon();
       }, pick(NEIGHBOR_CHAT[n.name])),
+    },
+    {
+      label: 'Ask if she needs a hand with anything', sub: `Odd jobs for cash · ${jobsFor(n).filter((j) => !j.done).length} left today`,
+      act: () => neighborJobsMenu(n),
     },
     {
       label: 'Tell her how you feel', sub: 'Absolutely not',
@@ -774,6 +908,17 @@ export function buildInteractables() {
       label: () => (P.carrying ? null : !n.down ? `Chat with ${n.name}` : n.down.dead && n.down.phase === 'ground' ? `Talk to ${n.name} (she seems... quiet)` : null),
       act: () => (n.down ? deadNeighborMenu(n) : neighborMenu(n)),
     })),
+    {
+      pos: W.shovelSpot, r: 1.7, when: 'foot',
+      label: () => (P.carrying ? null : 'Grab the shovel 😀'),
+      act: () => api.carry('shovel'),
+    },
+    {
+      // Wherever Ben is standing, while he has the shovel.
+      pos: P.pos, r: 1, when: 'foot',
+      label: () => (P.carrying !== 'shovel' ? null : W.inYard(P.pos.x, P.pos.z) ? `Dig${S.buzz > 0 ? ' (beer-powered)' : ''}` : 'Stick the shovel in the ground'),
+      act: () => (W.inYard(P.pos.x, P.pos.z) ? api.dig() : api.dropCarried(false)),
+    },
     { pos: W.spots.shower, r: 1.4, when: 'foot', label: () => (P.carrying ? null : 'Take a shower'), act: showerMenu },
     { pos: W.spots.toilet, r: 1.2, when: 'foot', label: () => (P.carrying ? null : 'Use the toilet'), act: toiletMenu },
     { pos: W.spots.fridge, r: 1.6, when: 'foot', label: () => 'Open the fridge', act: fridgeMenu },
@@ -869,7 +1014,7 @@ export function hudInfo(P) {
   const status = [];
   if (S.buzz > 0) status.push(`🍺 No driving: ${fmtDur(S.buzz)}`);
   if (P.weapon && !P.inCar) status.push(`🔫 ${{ pistol: 'Pistol', shotgun: 'Shotgun', rpg: 'RPG' }[P.weapon]} out ${keysHTML('mouse:left')} fire ${keysHTML('Q')} switch`);
-  if (P.carrying) status.push({ mower: '🔧 Pushing the mower', trash: '🗑️ Carrying trash', laundry: '🧺 Carrying laundry' }[P.carrying]);
+  if (P.carrying) status.push({ mower: '🔧 Pushing the mower', trash: '🗑️ Carrying trash', laundry: '🧺 Carrying laundry', shovel: `⛏️ Shovel ${keysHTML('E')} dig in the back yard ${keysHTML('Q')} put down` }[P.carrying]);
   if (S.anxiety > 60) status.push('😰 A woman is nearby');
   return { dayName: DAYS[S.day], time: fmtTime(S.minutes), objectives, status };
 }

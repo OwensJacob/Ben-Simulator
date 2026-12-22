@@ -18,7 +18,7 @@ A 3D life-sim built with [Three.js](https://threejs.org/). Ben is 39, works in I
 | Shift | Jog (Ben complains) |
 | Space | Jump on foot; handbrake and drift in the car |
 | E | Interact, get in and out of the car |
-| Q | Switch weapon / put it away |
+| Q | Switch weapon / put it away; put the shovel down |
 | Left click or F | Fire |
 | M | Mute |
 | Esc | Pause menu (settings, controls, restart) |
@@ -32,6 +32,8 @@ A 3D life-sim built with [Three.js](https://threejs.org/). Ben is 39, works in I
 - **The town:** a grid of streets with Taco Bell (counter or drive-thru), Mega Mart, a pizza place, a laundromat, a gym, a bank, a coffee shop, an arcade and a gun store. Every shop works on foot or from the car.
 - **The blue sedan:** drive it anywhere in town, drift it round corners with the handbrake, and do not drive it into the lake.
 - **The neighbors:** Hana and Yuki, who Ben is secretly in love with. They are the only women who don't make him anxious.
+- **Odd jobs:** Hana and Yuki each have three paid jobs a day, from fixing the Wi-Fi to cleaning the gutters.
+- **The hole:** grab the shovel behind the house and dig up the back yard, cell by cell, down to 8 m. Ben loves it, more so with a beer in him, and there are treasures in the dirt.
 - **Mayhem:** pedestrians can be run over or shot (pistol, shotgun, RPG) and fly off as ragdolls. It costs Ben nothing and he finds it fun. They come back later.
 - **The edge of town:** mountains, woods and a lake surround the town. Ben won't go further; that would be too far from home. The lake drowns him.
 - **Endings:** the game over screen says what went wrong, offers a tip on what Ben could do better, and shows the run's stats.

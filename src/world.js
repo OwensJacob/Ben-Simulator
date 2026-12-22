@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  mat, box, cyl, makeGamingPC, makeHumanoid, makeCar, makeMower, makeTrashBag, makeTree,
+  mat, box, cyl, makeGamingPC, makeHumanoid, makeCar, makeMower, makeShovel, makeTrashBag, makeTree,
 } from './models.js';
 import { pbr, worldUV } from './textures.js';
 
@@ -144,7 +144,7 @@ export function buildWorld(scene) {
     return add(mesh);
   };
   W.groundAt = (x, z) => {
-    let y = 0;
+    let y = W.holeDepthAt ? -W.holeDepthAt(x, z) : 0;
     for (const s of W.slabs) if (s.top > y && x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) y = s.top;
     return y;
   };
@@ -155,10 +155,115 @@ export function buildWorld(scene) {
   };
 
   // ---- Ground, road, sidewalks ----
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), pbr('grass', { repeat: 600 }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  add(ground);
+  // The back yard is cut out of the ground and built from 1 m cells instead, because Ben digs
+  // there. Each cell can go down in half-metre steps to 8 m.
+  const YARD = { x0: -9, x1: 9, z0: -41, z1: -23, step: 0.5, max: 16 };
+  W.yard = YARD;
+  const grassMat = pbr('grass', { repeat: 600 });
+  const grassUV = (x, z) => [(x + 1500) / 3000, (1500 - z) / 3000];
+  const groundPiece = (x0, x1, z0, z1) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([x0, 0, z1, x1, 0, z1, x1, 0, z0, x0, 0, z0], 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([...grassUV(x0, z1), ...grassUV(x1, z1), ...grassUV(x1, z0), ...grassUV(x0, z0)], 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    const m = new THREE.Mesh(geo, grassMat);
+    m.receiveShadow = true;
+    return add(m);
+  };
+  groundPiece(-1500, YARD.x0, -1500, 1500);
+  groundPiece(YARD.x1, 1500, -1500, 1500);
+  groundPiece(YARD.x0, YARD.x1, -1500, YARD.z0);
+  groundPiece(YARD.x0, YARD.x1, YARD.z1, 1500);
+
+  const NX = YARD.x1 - YARD.x0;
+  const NZ = YARD.z1 - YARD.z0;
+  const holeDepth = new Uint8Array(NX * NZ);
+  const levelAt = (i, j) => (i < 0 || j < 0 || i >= NX || j >= NZ ? 0 : holeDepth[j * NX + i]);
+  const yardGrass = new THREE.Mesh(new THREE.BufferGeometry(), grassMat);
+  const yardDirt = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true }));
+  yardGrass.receiveShadow = yardDirt.receiveShadow = true;
+  yardDirt.castShadow = true;
+  add(yardGrass, yardDirt);
+  const rebuildYard = () => {
+    const gp = [];
+    const gu = [];
+    const dp = [];
+    const dc = [];
+    // Topsoil is dark, then clay, then it gets darker the deeper it goes.
+    const soil = (y, vary) => {
+      const k = Math.min(1, -y / 7);
+      const top = y > -0.3 ? 0.8 : 1;
+      return [(0.2 - 0.11 * k) * top * vary, (0.115 - 0.065 * k) * top * vary, (0.055 - 0.032 * k) * top * vary]; // linear colour
+    };
+    const dirtQuad = (a, b, c, d, vary) => {
+      for (const v of [a, b, c, a, c, d]) { dp.push(...v); dc.push(...soil(v[1], vary)); }
+    };
+    for (let j = 0; j < NZ; j++) {
+      for (let i = 0; i < NX; i++) {
+        const x = YARD.x0 + i;
+        const z = YARD.z0 + j;
+        const lv = levelAt(i, j);
+        const y = -lv * YARD.step;
+        const vary = 0.88 + (((i * 7 + j * 13 + lv * 5) % 9) / 9) * 0.24;
+        const A = [x, y, z + 1];
+        const B = [x + 1, y, z + 1];
+        const C = [x + 1, y, z];
+        const D = [x, y, z];
+        if (lv === 0) {
+          for (const v of [A, B, C, A, C, D]) { gp.push(...v); gu.push(...grassUV(v[0], v[2])); }
+          continue;
+        }
+        dirtQuad(A, B, C, D, vary);
+        // A wall wherever the neighbouring cell is shallower, facing into this one.
+        const wall = (ni, nj, a, b) => {
+          const ny = -levelAt(ni, nj) * YARD.step;
+          if (ny <= y) return;
+          dirtQuad(a, b, [b[0], ny, b[2]], [a[0], ny, a[2]], vary * 0.92);
+        };
+        wall(i - 1, j, A, D);
+        wall(i + 1, j, C, B);
+        wall(i, j - 1, D, C);
+        wall(i, j + 1, B, A);
+      }
+    }
+    yardGrass.geometry.dispose();
+    yardDirt.geometry.dispose();
+    const gg = new THREE.BufferGeometry();
+    gg.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
+    gg.setAttribute('uv', new THREE.Float32BufferAttribute(gu, 2));
+    gg.computeVertexNormals();
+    yardGrass.geometry = gg;
+    const dg = new THREE.BufferGeometry();
+    dg.setAttribute('position', new THREE.Float32BufferAttribute(dp, 3));
+    dg.setAttribute('color', new THREE.Float32BufferAttribute(dc, 3));
+    dg.computeVertexNormals();
+    yardDirt.geometry = dg;
+  };
+  rebuildYard();
+  const cellOf = (x, z) => {
+    const i = Math.floor(x - YARD.x0);
+    const j = Math.floor(z - YARD.z0);
+    return i < 0 || j < 0 || i >= NX || j >= NZ ? null : [i, j];
+  };
+  W.inYard = (x, z) => !!cellOf(x, z);
+  /** How far below the lawn the ground is here, in metres (0 outside the yard). */
+  W.holeDepthAt = (x, z) => {
+    const c = cellOf(x, z);
+    return c ? holeDepth[c[1] * NX + c[0]] * YARD.step : 0;
+  };
+  /** Take one spadeful out of the cell at x, z. Returns its new depth in metres, or null if it can't go deeper. */
+  W.digAt = (x, z) => {
+    const c = cellOf(x, z);
+    if (!c) return null;
+    const k = c[1] * NX + c[0];
+    if (holeDepth[k] >= YARD.max) return null;
+    holeDepth[k]++;
+    rebuildYard();
+    return holeDepth[k] * YARD.step;
+  };
+  /** Share of the whole yard's dirt that has been dug out, 0..1. */
+  W.holeProgress = () => holeDepth.reduce((a, b) => a + b, 0) / (NX * NZ * YARD.max);
 
   const asphalt = pbr('asphalt');
   const concrete = pbr('concrete');
@@ -442,6 +547,16 @@ export function buildWorld(scene) {
   add(box(1, 0.1, 1, mat(0x244a2e), 10.8, 1.23, 3.4));
   W.spots.bin = new THREE.Vector3(10.8, 0, 3.4);
 
+  // The shovel waits stuck in the lawn behind the house. `shovelSpot` moves to wherever Ben leaves it.
+  W.shovel = makeShovel();
+  W.shovelSpot = new THREE.Vector3(3, 0, -21.8);
+  W.plantShovel = (x, y, z) => {
+    W.shovelSpot.set(x, y, z);
+    W.shovel.position.set(x, y + 0.62, z);
+    W.shovel.rotation.set(0.14, 0.6, 0.07);
+    scene.add(W.shovel);
+  };
+  W.plantShovel(3, 0, -21.8);
   W.mowerHome = new THREE.Vector3(11, 0, -5);
   W.mower = makeMower();
   W.mower.position.copy(W.mowerHome);
@@ -516,6 +631,57 @@ export function buildWorld(scene) {
     r.position.z = -12;
     add(r);
     slab(box(2, 0.05, 10, concrete, x, 0.025, 0));
+
+    // Front door with a frame, step and knob, in each neighbor's own colour.
+    const front = -6.5;
+    const trim = mat(0xffffff, { roughness: 0.6 });
+    const doorMat = mat(x < 0 ? 0xf08fb8 : 0x8f7fd6, { roughness: 0.5 });
+    add(box(1.5, 2.4, 0.1, trim, x, 1.2, front + 0.03));
+    add(box(1.2, 2.2, 0.1, doorMat, x, 1.1, front + 0.07));
+    add(box(0.5, 0.5, 0.04, glass, x, 1.75, front + 0.11)); // little window in the door
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 10), mat(0xd9b24c, { roughness: 0.3, metalness: 0.8 }));
+    knob.position.set(x + 0.45, 1.05, front + 0.16);
+    add(knob);
+    add(box(2.2, 0.16, 1, concrete, x, 0.08, front + 0.5)); // doorstep
+    add(box(0.9, 0.03, 0.6, mat(x < 0 ? 0xd9567f : 0x5b4aa8, { roughness: 1 }), x, 0.175, front + 0.55)); // doormat
+
+    // Windows: framed, with a cross bar; the front pair get flower boxes.
+    const win = (wx, wz, facing, w = 1.9, flowers = false) => {
+      // `facing`: 'z+' / 'z-' for the front and back walls, 'x+' / 'x-' for the sides.
+      const alongX = facing[0] === 'z';
+      const out = facing[1] === '+' ? 1 : -1;
+      const place = (bw, bh, depth, material, y, off, slide = 0) => {
+        const m = alongX ? box(bw, bh, depth, material, wx + slide, y, wz + out * off) : box(depth, bh, bw, material, wx + out * off, y, wz + slide);
+        add(m);
+      };
+      place(w + 0.24, 1.54, 0.08, trim, 1.9, 0.02);
+      place(w, 1.3, 0.08, glass, 1.9, 0.05);
+      place(0.06, 1.3, 0.08, trim, 1.9, 0.08);
+      place(w, 0.06, 0.08, trim, 1.9, 0.08);
+      place(w + 0.4, 0.08, 0.22, trim, 1.1, 0.1); // sill
+      if (flowers) {
+        place(w + 0.1, 0.22, 0.3, pbr('wood', { color: 0x7a5a3c }), 0.95, 0.2);
+        const petals = [0xff6f91, 0xffd166, 0xffffff, 0xc77dff, 0xff9770];
+        for (let i = 0; i < 7; i++) {
+          const f = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), mat(petals[(i + (x < 0 ? 0 : 2)) % petals.length], { roughness: 0.9 }));
+          f.position.set(wx - w / 2 + 0.15 + (i * (w - 0.3)) / 6, 1.12 + (i % 2) * 0.04, wz + out * 0.22);
+          add(f);
+          const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), mat(0x4f9a4a, { roughness: 1 }));
+          leaf.position.set(f.position.x + 0.08, 1.06, wz + out * 0.2);
+          add(leaf);
+        }
+      }
+    };
+    win(x - 4.2, front, 'z+', 2.2, true);
+    win(x + 4.2, front, 'z+', 2.2, true);
+    win(x - 3.5, -17.5, 'z-');
+    win(x + 3.5, -17.5, 'z-');
+    for (const wz of [-9.5, -14.5]) {
+      win(x - 7, wz, 'x-', 1.7);
+      win(x + 7, wz, 'x+', 1.7);
+    }
+    // A porch light over the door
+    add(box(0.22, 0.26, 0.18, mat(0xfff3c4, { emissive: 0xffd77a, emissiveIntensity: 0.6 }), x + 1.05, 2.25, front + 0.1));
   }
 
   // ---- Businesses across the street ----
@@ -677,11 +843,91 @@ export function buildWorld(scene) {
   sand.position.set(-5, 0.03, 113);
   sand.receiveShadow = true;
   add(sand);
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(900, 420), new THREE.MeshStandardMaterial({ color: 0x1b5f96, roughness: 0.18, metalness: 0.1, envMapIntensity: 0.6 }));
+  // Ripples: a tiling normal map built from a handful of sine waves, so its edges match.
+  const rippleTex = (() => {
+    const N = 256;
+    const c = document.createElement('canvas');
+    c.width = c.height = N;
+    const ctx2 = c.getContext('2d');
+    const img = ctx2.createImageData(N, N);
+    const waves = [[1, 2, 0.0, 1], [3, -1, 1.3, 0.7], [-2, 3, 2.1, 0.6], [5, 2, 0.7, 0.35], [-4, -5, 3.9, 0.3], [7, -3, 5.2, 0.2], [2, 9, 1.9, 0.15]];
+    const TAU = Math.PI * 2;
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        let dx = 0;
+        let dy = 0;
+        for (const [fx, fy, ph, amp] of waves) {
+          const cs = Math.cos(TAU * ((fx * x + fy * y) / N) + ph) * amp;
+          dx += cs * fx;
+          dy += cs * fy;
+        }
+        const n = new THREE.Vector3(-dx * 0.16, -dy * 0.16, 1).normalize();
+        const k = (y * N + x) * 4;
+        img.data[k] = (n.x * 0.5 + 0.5) * 255;
+        img.data[k + 1] = (n.y * 0.5 + 0.5) * 255;
+        img.data[k + 2] = (n.z * 0.5 + 0.5) * 255;
+        img.data[k + 3] = 255;
+      }
+    }
+    ctx2.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(900 / 14, 420 / 14);
+    t.anisotropy = 8;
+    return t;
+  })();
+  // Pale and green in the shallows, deep blue further out.
+  const waterGeo = new THREE.PlaneGeometry(900, 420, 110, 70);
+  {
+    const wp = waterGeo.attributes.position;
+    const col = new Float32Array(wp.count * 3);
+    const shallow = new THREE.Color(0x3a8f98);
+    const deep = new THREE.Color(0x0c3f6e);
+    const foam = new THREE.Color(0xd8eef0);
+    const tmp = new THREE.Color();
+    for (let i = 0; i < wp.count; i++) {
+      const out = 210 - wp.getY(i); // metres from the shore
+      tmp.copy(shallow).lerp(deep, THREE.MathUtils.smoothstep(out, 1, 40));
+      tmp.lerp(foam, 0.55 * (1 - THREE.MathUtils.smoothstep(out, 0, 5)));
+      col.set([tmp.r, tmp.g, tmp.b], i * 3);
+    }
+    waterGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
+  const waterMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, vertexColors: true, roughness: 0.12, metalness: 0, envMapIntensity: 0.8,
+    normalMap: rippleTex, normalScale: new THREE.Vector2(0.4, 0.4),
+  });
+  const waterTime = { value: 0 };
+  let shaderRipples = false;
+  waterMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = waterTime;
+    // A slow swell that laps at the sand...
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        transformed.z += sin(position.x * 0.11 + uTime * 0.9) * 0.024 + sin(position.y * 0.19 - uTime * 0.7) * 0.02 + sin((position.x + position.y) * 0.05 + uTime * 0.4) * 0.012; // stays above the lake bed`);
+    // ...and two layers of ripples drifting across each other.
+    const one = 'texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0';
+    const chunk = THREE.ShaderChunk.normal_fragment_maps;
+    if (chunk.includes(one)) {
+      shaderRipples = true;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;')
+        .replace('#include <normal_fragment_maps>', chunk.replace(one,
+          'normalize( 0.6 * ( texture2D( normalMap, vNormalMapUv.yx * 1.37 + uTime * vec2( 0.021, 0.013 ) ).xyz * 2.0 - 1.0 ) + ( texture2D( normalMap, vNormalMapUv * 0.29 + uTime * vec2( -0.006, 0.009 ) ).xyz * 2.0 - 1.0 ) )'));
+    }
+  };
+  const water = new THREE.Mesh(waterGeo, waterMat);
   water.rotation.x = -Math.PI / 2;
   water.position.set(-5, 0.07, 118 + 210);
+  water.receiveShadow = true;
   add(water);
   W.water = water;
+  /** Advance the lake. `t` is seconds. */
+  W.updateWater = (t) => {
+    waterTime.value = t;
+    if (!shaderRipples) rippleTex.offset.set(t * 0.02, t * 0.012); // plain drift if the shader hook did not take
+  };
   // A little dock and some shore rocks
   slab(box(2.4, 0.2, 12, pbr('wood', { color: 0x8a6a45 }), 6, 0.5, 122)); // safe to stand on
   for (const [dx, dz] of [[-1, -5], [1, -5], [-1, 0], [1, 0], [-1, 5], [1, 5]]) add(cyl(0.14, 0.14, 1.6, mat(0x5c4630), 6 + dx, 0, 122 + dz, 8));
@@ -709,7 +955,9 @@ export function buildWorld(scene) {
     for (const xx of [-160, -141, -119, -96, 78, 99, 121, 143]) trees.push([xx, zz + ((xx * 13) % 7) - 3]);
   }
   for (const xx of [-66, -44, -22, 0, 22, 44]) trees.push([xx, -34 - ((xx * 7) % 5)], [xx + 9, 54 + ((xx * 5) % 6)]);
-  for (const [x, z] of trees) {
+  for (const [tx, z] of trees) {
+    // Nothing grows in the back yard itself; those trees stand just outside it.
+    const x = W.inYard(tx, z) ? (tx < 0 ? YARD.x0 - 3 : YARD.x1 + 3) : tx;
     const t = makeTree(0.9 + ((x * 7 + z * 3) % 5) * 0.08);
     t.position.set(x, 0, z);
     add(t);
