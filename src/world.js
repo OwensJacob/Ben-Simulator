@@ -578,6 +578,105 @@ export function buildWorld(scene) {
   shop({ cx: 114, cz: 25, w: 12, d: 10, h: 5, wallColor: 0xcbb294, accent: 0x5a3a22, text: 'COFFEE', fg: '#ffffff' });
   shop({ cx: 138, cz: 25, w: 14, d: 10, h: 5, wallColor: 0x4a4a68, accent: 0xb02c8f, text: 'ARCADE', fg: '#7ff0ff' });
 
+  // ---- The edge of town: mountains to the north, woods east and west, a lake to the south ----
+  // Ben never gets past them (see EDGE in main.js); that would be too far from home.
+  {
+
+  // Mountains: rugged cones with snow on the tall ones.
+  const rock = new THREE.MeshStandardMaterial({ color: 0x6f6a62, roughness: 0.95, flatShading: true });
+  const rockDark = new THREE.MeshStandardMaterial({ color: 0x545049, roughness: 0.95, flatShading: true });
+  const snow = new THREE.MeshStandardMaterial({ color: 0xf2f4f7, roughness: 0.7, flatShading: true });
+  const mountain = (x, z, r, h) => {
+    const geo = new THREE.ConeGeometry(r, h, 9, 5);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      if (y > h / 2 - 0.01) continue; // leave the summit alone
+      const k = 1 + (rnd() - 0.5) * 0.45;
+      pos.setX(i, pos.getX(i) * k);
+      pos.setZ(i, pos.getZ(i) * k);
+      pos.setY(i, y + (rnd() - 0.5) * h * 0.06);
+    }
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, rnd() < 0.5 ? rock : rockDark);
+    m.position.set(x, h / 2 - 2, z);
+    m.rotation.y = rnd() * Math.PI;
+    add(m);
+    if (h > 55) {
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.3, h * 0.28, 9, 1), snow);
+      cap.position.set(x, h - 2 - h * 0.14 + 0.4, z);
+      cap.rotation.y = m.rotation.y;
+      add(cap);
+    }
+  };
+  for (let x = -330; x <= 320; x += 46) {
+    mountain(x + (rnd() - 0.5) * 20, -168 - rnd() * 24, 46 + rnd() * 22, 46 + rnd() * 34); // front range
+    mountain(x + 20 + (rnd() - 0.5) * 20, -250 - rnd() * 40, 64 + rnd() * 30, 78 + rnd() * 50); // high peaks behind
+  }
+  for (const x of [-300, -180, -40, 110, 260]) mountain(x, 420 + rnd() * 50, 80 + rnd() * 30, 60 + rnd() * 40); // far shore of the lake
+  // Foothill boulders right at the north edge
+  for (let x = -200; x <= 190; x += 9 + rnd() * 6) {
+    const r = 2.5 + rnd() * 4;
+    const b = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), rnd() < 0.5 ? rock : rockDark);
+    b.position.set(x, r * 0.35, -100 - rnd() * 12);
+    b.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+    b.scale.y = 0.6 + rnd() * 0.5;
+    b.castShadow = true;
+    add(b);
+  }
+
+  // Woods: thick stands of pines, drawn as two instanced meshes.
+  const pines = [];
+  const stand = (x0, x1, z0, z1, n) => {
+    for (let i = 0; i < n; i++) pines.push([x0 + rnd() * (x1 - x0), z0 + rnd() * (z1 - z0), 0.8 + rnd() * 0.9]);
+  };
+  stand(184, 300, -150, 190, 520); // east woods
+  stand(-310, -194, -150, 190, 520); // west woods
+  stand(-196, 186, -150, -112, 260); // pines climbing the foothills
+  // A dense front row so the tree line reads as a wall
+  for (let z = -100; z <= 118; z += 3.2) { pines.push([183 + rnd() * 4, z + rnd() * 2, 1 + rnd() * 0.6]); pines.push([-193 - rnd() * 4, z + rnd() * 2, 1 + rnd() * 0.6]); }
+  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.32, 3, 7).translate(0, 1.5, 0);
+  const needleGeo = new THREE.ConeGeometry(2.1, 8.5, 8).translate(0, 6.6, 0);
+  const trunks = new THREE.InstancedMesh(trunkGeo, pbr('bark', { color: 0x5c432c, repeat: [2, 2] }), pines.length);
+  const needles = new THREE.InstancedMesh(needleGeo, new THREE.MeshStandardMaterial({ color: 0x24492c, roughness: 0.95 }), pines.length);
+  const at = new THREE.Object3D();
+  const green = new THREE.Color();
+  pines.forEach(([x, z, sc], i) => {
+    at.position.set(x, 0, z);
+    at.rotation.y = rnd() * Math.PI;
+    at.scale.set(sc, sc * (0.9 + rnd() * 0.35), sc);
+    at.updateMatrix();
+    trunks.setMatrixAt(i, at.matrix);
+    needles.setMatrixAt(i, at.matrix);
+    needles.setColorAt(i, green.setScalar(0.65 + rnd() * 0.6)); // lighter and darker trees
+  });
+  needles.castShadow = true;
+  add(trunks, needles);
+
+  // The lake, with a sandy shore.
+  const sand = new THREE.Mesh(new THREE.PlaneGeometry(700, 14), new THREE.MeshStandardMaterial({ color: 0xd9c693, roughness: 0.95 }));
+  sand.rotation.x = -Math.PI / 2;
+  sand.position.set(-5, 0.03, 113);
+  sand.receiveShadow = true;
+  add(sand);
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(900, 420), new THREE.MeshStandardMaterial({ color: 0x1b5f96, roughness: 0.18, metalness: 0.1, envMapIntensity: 0.6 }));
+  water.rotation.x = -Math.PI / 2;
+  water.position.set(-5, 0.07, 118 + 210);
+  add(water);
+  W.water = water;
+  // A little dock and some shore rocks
+  add(box(2.4, 0.2, 12, pbr('wood', { color: 0x8a6a45 }), 6, 0.5, 122));
+  for (const [dx, dz] of [[-1, -5], [1, -5], [-1, 0], [1, 0], [-1, 5], [1, 5]]) add(cyl(0.14, 0.14, 1.6, mat(0x5c4630), 6 + dx, 0, 122 + dz, 8));
+  for (let x = -180; x <= 170; x += 14 + rnd() * 16) {
+    const r = 0.6 + rnd() * 1.3;
+    if (Math.abs(x - 6) < 5) continue; // keep the dock clear
+    const b = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), rock);
+    b.position.set(x, r * 0.3, 116 + rnd() * 4);
+    b.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+    add(b);
+  }
+  }
+
   // Front doors of the other shops; Ben can walk up or pull the sedan into the lot.
   W.spots.pizza = new THREE.Vector3(-150, 0, 18.6);
   W.spots.laundromat = new THREE.Vector3(-126, 0, 18.6);

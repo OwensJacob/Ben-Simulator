@@ -2,6 +2,7 @@
 import * as UI from './ui.js';
 import { sfx } from './audio.js';
 import { line } from './lines.js';
+import { keysHTML } from './keys.js';
 
 export const MIN_PER_SEC = 4; // game minutes per real second (a day ≈ 6 real minutes)
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -826,7 +827,7 @@ export function hudInfo(P) {
 
   const status = [];
   if (S.buzz > 0) status.push(`🍺 No driving: ${fmtDur(S.buzz)}`);
-  if (P.weapon && !P.inCar) status.push(`🔫 ${{ pistol: 'Pistol', shotgun: 'Shotgun', rpg: 'RPG' }[P.weapon]} out — Click fire · Q switch`);
+  if (P.weapon && !P.inCar) status.push(`🔫 ${{ pistol: 'Pistol', shotgun: 'Shotgun', rpg: 'RPG' }[P.weapon]} out ${keysHTML('mouse:left')} fire ${keysHTML('Q')} switch`);
   if (P.carrying) status.push({ mower: '🔧 Pushing the mower', trash: '🗑️ Carrying trash', laundry: '🧺 Carrying laundry' }[P.carrying]);
   if (S.anxiety > 60) status.push('😰 A woman is nearby');
   return { dayName: DAYS[S.day], time: fmtTime(S.minutes), objectives, status };

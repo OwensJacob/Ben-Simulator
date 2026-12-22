@@ -12,6 +12,7 @@ import * as G from './game.js';
 import * as Audio from './audio.js';
 import * as Pause from './pause.js';
 import { line } from './lines.js';
+import { renderHelp } from './keys.js';
 
 const { sfx } = Audio;
 
@@ -723,6 +724,7 @@ let camDist = 6;
 let dragging = false;
 const canvas = renderer.domElement;
 const locked = () => document.pointerLockElement === canvas;
+let wasLocked = false;
 let letGo = false; // true when the game itself released the mouse (for a menu), rather than the player pressing Esc
 function grabMouse() {
   if (locked() || !started || S.over) return;
@@ -735,7 +737,9 @@ function releaseMouse() {
 }
 document.addEventListener('pointerlockchange', () => {
   // The browser takes Esc to free the mouse, so treat that as the pause key.
-  if (!locked() && !letGo && started && !S.over && !UI.isBusy() && !Pause.isPaused()) Pause.pause();
+  // Only when the mouse really had been captured: a refused capture also fires this event.
+  if (!locked() && wasLocked && !letGo && started && !S.over && !UI.isBusy() && !Pause.isPaused()) Pause.pause();
+  wasLocked = locked();
   letGo = false;
 });
 canvas.addEventListener('pointerdown', (e) => {
@@ -770,6 +774,23 @@ window.addEventListener('resize', () => {
 });
 
 // ---------------- Collision ----------------
+// The town is ringed by mountains (north), woods (east and west) and a lake (south).
+const EDGE = { minX: -188, maxX: 178, minZ: -94, maxZ: 110 };
+const EDGE_LINES = {
+  north: ['Mountains. That is a hard no.', 'I am not climbing that. I get winded on stairs.', 'Too far from home. And uphill.'],
+  woods: ['The woods? There is no Wi-Fi in the woods.', 'Too far from home. There could be bears. Or joggers.', 'Nope. Mom said not to go past the trees.'],
+  south: ['I do not swim. I barely bathe.', 'Too far from home. Also wet.', 'The lake is nice. From here. On dry land.'],
+};
+let edgeCd = 0;
+/** Ben reached the edge of town: he turns back with an excuse. */
+function atEdge(p, dt) {
+  edgeCd -= dt;
+  const side = p.z <= EDGE.minZ + 0.05 ? 'north' : p.z >= EDGE.maxZ - 0.05 ? 'south' : (p.x <= EDGE.minX + 0.05 || p.x >= EDGE.maxX - 0.05) ? 'woods' : null;
+  if (!side || edgeCd > 0) return;
+  edgeCd = 7;
+  UI.toast(`Ben: "${pick(EDGE_LINES[side])}"`);
+}
+
 function resolve(p, r) {
   let hit = false;
   for (const c of world.colliders) {
@@ -792,8 +813,8 @@ function resolve(p, r) {
       else if (i === 2) p.z = c.minZ - r; else p.z = c.maxZ + r;
     }
   }
-  p.x = THREE.MathUtils.clamp(p.x, -190, 180);
-  p.z = THREE.MathUtils.clamp(p.z, -92, 112);
+  p.x = THREE.MathUtils.clamp(p.x, EDGE.minX, EDGE.maxX);
+  p.z = THREE.MathUtils.clamp(p.z, EDGE.minZ, EDGE.maxZ);
   return hit;
 }
 
@@ -850,6 +871,7 @@ function updateOnFoot(dt) {
   if (armed()) player.heading = angleLerp(player.heading, camYaw + Math.PI, Math.min(1, dt * 18));
   player.moving = moving;
   resolve(player.pos, 0.4);
+  atEdge(player.pos, dt);
   player.pos.y = THREE.MathUtils.lerp(player.pos.y, world.groundAt(player.pos.x, player.pos.z), Math.min(1, dt * 18)); // step up onto curbs
   animateWalk(ben, player.walkT, moving ? 1 : 0);
   if (player.run > 0.01) animateRun(ben, player.walkT, player.run, player.flail);
@@ -945,6 +967,7 @@ function updateCar(dt) {
   }
   for (const w of world.car.wheels) w.rotation.x += (car.speed * dt) / 0.38;
   world.car.wheels[0].rotation.y = world.car.wheels[1].rotation.y = steer * 0.4;
+  atEdge(car.pos, dt);
   car.pos.y = THREE.MathUtils.lerp(car.pos.y, world.groundAt(car.pos.x, car.pos.z), Math.min(1, dt * 12));
   player.pos.copy(car.pos);
 }
@@ -1586,22 +1609,27 @@ function updateCamera(dt) {
   updateCamera.d = THREE.MathUtils.lerp(updateCamera.d ?? dist, dist, Math.min(1, dt * 4));
   const p = updateCamera.p;
   const d = updateCamera.d;
-  // On foot the camera sits over Ben's left shoulder, more so the closer it is zoomed in,
-  // so the crosshair is clear of his head.
-  const side = player.inCar ? 0 : THREE.MathUtils.clamp((9 - d) / 5, 0, 1) * 0.65;
+  // On foot the camera sits to Ben's left: over his shoulder up close, easing back toward
+  // his centre as it pulls away, but never all the way, so he stays right of centre.
+  const side = player.inCar ? 0 : 0.65 - THREE.MathUtils.clamp((d - 4) / 20, 0, 1) * 0.3;
   const tx = target.x - Math.cos(camYaw) * side;
   const tz = target.z + Math.sin(camYaw) * side;
   const ty = target.y + (player.inCar ? 1.2 : 1.55);
+  const lift = player.inCar ? 0 : Math.max(0, d - 4) * 0.2; // the camera rises as it pulls back
   camera.position.set(
     tx + Math.sin(camYaw) * Math.cos(p) * d,
-    ty + Math.sin(p) * d,
+    ty + Math.sin(p) * d + lift,
     tz + Math.cos(camYaw) * Math.cos(p) * d,
   );
-  camera.lookAt(tx, ty, tz);
+  // The raised camera looks at a point 30 m past Ben on his original line of sight, so the
+  // crosshair still lands where he is aiming instead of drifting up with the camera.
+  const ahead = 30 / Math.max(0.001, d);
+  camera.lookAt(tx + (tx - (camera.position.x)) * ahead, ty + (ty - (camera.position.y - lift)) * ahead, tz + (tz - camera.position.z) * ahead);
   // Looking up swings the camera low: keep it out of the ground by sliding it in toward Ben.
   const floorY = world.groundAt(camera.position.x, camera.position.z) + 0.25;
   if (camera.position.y < floorY) {
-    const k = (ty - floorY) / Math.max(0.001, ty - camera.position.y);
+    const top = ty + lift;
+    const k = (top - floorY) / Math.max(0.001, top - camera.position.y);
     camera.position.set(tx + (camera.position.x - tx) * k, floorY, tz + (camera.position.z - tz) * k);
   }
   const dbg = import.meta.env.DEV && window.__ben?.look; // debug close-ups: { pos: [x,y,z], at: [x,y,z] }
@@ -1680,6 +1708,7 @@ function loop() {
 }
 
 UI.initHUD();
+renderHelp(document.getElementById('help'));
 Pause.initPause({
   apply(st) {
     Audio.setVolumes({ master: st.master, music: st.music, sfx: st.effectsVolume, muted: st.muted });

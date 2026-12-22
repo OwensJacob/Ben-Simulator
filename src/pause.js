@@ -1,5 +1,6 @@
 // Pause menu (Escape) and the player's settings, which are remembered between visits.
 import { sfx } from './audio.js';
+import { CONTROLS, keysHTML } from './keys.js';
 
 const KEY = 'benSimulatorSettings';
 const DEFAULTS = {
@@ -40,18 +41,6 @@ export function set(key, value) {
   hooks.apply?.(settings);
 }
 
-const CONTROLS = [
-  ['W A S D', 'Walk / drive'],
-  ['Shift', 'Jog (ugh)'],
-  ['Space', 'Jump (on foot) / brake (driving)'],
-  ['Mouse', 'Look around (click the game to capture the mouse)'],
-  ['Mouse wheel', 'Zoom'],
-  ['E', 'Interact'],
-  ['Esc', 'Pause / close a menu'],
-  ['M', 'Mute sound'],
-  ['Q', 'Switch weapon / put it away'],
-  ['Left click / F', 'Fire'],
-];
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -126,7 +115,11 @@ function settingsView() {
 
 function controlsView() {
   const table = el('div', 'key-table');
-  for (const [key, what] of CONTROLS) table.append(el('kbd', '', key), el('span', '', what));
+  for (const [spec, , what] of CONTROLS) {
+    const k = el('div', 'key-cell');
+    k.innerHTML = keysHTML(spec);
+    table.append(k, el('span', '', what));
+  }
   show('Controls', 'Everything Ben can be made to do.', [table, button('Back', mainView, 'opt leave')]);
 }
 

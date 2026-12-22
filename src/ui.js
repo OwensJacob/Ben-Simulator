@@ -1,6 +1,7 @@
 // DOM HUD: stat bars, clock, toasts, prompts, menus and screen fades.
 import { sfx } from './audio.js';
 import benFaceUrl from './assets/ben-face.jpg';
+import { keycap } from './keys.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -184,7 +185,10 @@ export function setPrompt(text) {
   if (text === lastPrompt) return;
   lastPrompt = text;
   const el = $('prompt');
-  el.textContent = text;
+  // A leading [E] is drawn as a key cap.
+  const m = /^\[(\w+)\] (.*)$/.exec(text);
+  el.textContent = m ? m[2] : text;
+  if (m) el.insertAdjacentHTML('afterbegin', keycap(m[1]));
   el.style.display = text ? '' : 'none';
 }
 
