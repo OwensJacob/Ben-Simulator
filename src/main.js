@@ -127,7 +127,7 @@ const _up = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
 
 function drinkBeer(onDone) {
-  player.anim = { t: 0, onDone };
+  player.anim = { t: 0, onDone, update: updateDrink };
   player.heading = camYaw; // turn to face the camera
   bottle.visible = true;
 }
@@ -161,7 +161,77 @@ function updateDrink(dt) {
   }
 }
 
-G.init({ world, player, car, carry, dropCarried, enterCar, panic, drinkBeer });
+// ---- Watching TV on the couch ----
+const WATCH_TIME = 8;
+const COUCH_SEAT = new THREE.Vector3(1, -0.29, -12.64); // hips on the cushion, facing the TV
+
+function watchTV(bigGame, onDone) {
+  player.anim = {
+    t: 0, onDone, update: updateWatch, bigGame, cheered: false,
+    from: player.pos.clone(), cam: [camYaw, camPitch, camDist],
+  };
+  player.pos.set(COUCH_SEAT.x, 0, COUCH_SEAT.z);
+  player.heading = Math.PI;
+  camYaw = Math.PI + 0.3; // look back at the couch (and Dad) from beside the TV
+  camPitch = 0.32;
+  camDist = 7.5;
+}
+
+function updateWatch(dt) {
+  const a = player.anim;
+  if (a.finished) return;
+  a.t += dt;
+  const u = Math.min(1, a.t / WATCH_TIME);
+  const sm = THREE.MathUtils.smoothstep;
+  const tense = sm(u, 0.22, 0.4) * (1 - sm(u, 0.44, 0.5)); // leaning in before the big play
+  const cheer = sm(u, 0.46, 0.52) * (1 - sm(u, 0.82, 0.92));
+  const pump = Math.sin(a.t * 10);
+
+  // Seated: thighs forward, shins down, hands on knees.
+  ben.legL.rotation.x = ben.legR.rotation.x = -Math.PI / 2 + 0.05;
+  ben.kneeL.rotation.x = ben.kneeR.rotation.x = 1.5;
+  const armsUp = a.bigGame ? cheer : 0;
+  ben.armL.rotation.x = -0.45 - 2.45 * armsUp - 0.12 * pump * armsUp;
+  ben.elbowL.rotation.x = -0.9 + 0.65 * armsUp;
+  // Right arm: both arms for a touchdown, a single fist pump for highlights.
+  const fist = a.bigGame ? cheer : cheer * 0.75;
+  ben.armR.rotation.x = -0.45 - 2.45 * fist - 0.12 * pump * fist;
+  ben.elbowR.rotation.x = -0.9 + (a.bigGame ? 0.65 : -0.6) * fist;
+  ben.head.rotation.x = 0.12 * tense - 0.2 * cheer;
+
+  ben.group.position.set(COUCH_SEAT.x, COUCH_SEAT.y + Math.abs(pump) * 0.07 * armsUp, COUCH_SEAT.z);
+  ben.group.rotation.set(-0.16 * tense, Math.PI, 0);
+
+  // Dad gets into it too.
+  const dad = world.dad;
+  dad.armL.rotation.x = dad.armR.rotation.x = -0.35 - 2.3 * armsUp - 0.1 * pump * armsUp;
+  dad.elbowL.rotation.x = dad.elbowR.rotation.x = -1.0 + 0.7 * armsUp;
+
+  if (!a.cheered && u > 0.5) {
+    a.cheered = true;
+    if (a.bigGame) {
+      UI.toast('Ben: "TOUCHDOWN!!"');
+      UI.toast('Dad: "THAT\'S WHAT I\'M TALKING ABOUT!"');
+    } else {
+      UI.toast('Ben: "Ooh. Nice catch."');
+    }
+  }
+  if (u >= 1) {
+    a.finished = true;
+    a.onDone(); // fades out; stand Ben back up while the screen is black
+    setTimeout(() => {
+      player.pos.copy(a.from);
+      [camYaw, camPitch, camDist] = a.cam;
+      ben.group.rotation.set(0, player.heading, 0);
+      ben.group.position.copy(player.pos);
+      ben.head.rotation.x = 0;
+      animateWalk(ben, 0, 0);
+      player.anim = null;
+    }, 470);
+  }
+}
+
+G.init({ world, player, car, carry, dropCarried, enterCar, panic, drinkBeer, watchTV });
 const interactables = G.buildInteractables();
 
 // Speech-bubble anchors: a point just above each character's head.
@@ -245,7 +315,7 @@ const angleLerp = (a, b, t) => {
 // ---------------- Updates ----------------
 let jogGrumbleCd = 0;
 function updateOnFoot(dt) {
-  if (player.anim) return updateDrink(dt);
+  if (player.anim) return player.anim.update(dt);
   const fwd = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
   const right = new THREE.Vector3(Math.cos(camYaw), 0, -Math.sin(camYaw));
   const dir = new THREE.Vector3();

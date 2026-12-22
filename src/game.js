@@ -243,13 +243,13 @@ function couchMenu() {
   if (footballOn()) {
     opts.push({
       label: 'Watch the football game', sub: `2 hr · Fun +++ · Stress −${S.buzz > 0 ? ' · beer bonus!' : ''}`,
-      act: () => activity(120, () => { addStat('fun', 32 + (S.buzz > 0 ? 15 : 0)); addStat('stress', -18); addStat('patience', 3); },
-        pick(['TOUCHDOWN! Ben and Dad yelled at the TV together. Bonding.', 'Ben explained the whole defensive scheme to nobody.', 'A missed field goal. Ben has never been more personally betrayed.'])),
+      act: () => api.watchTV(true, () => activity(120, () => { addStat('fun', 32 + (S.buzz > 0 ? 15 : 0)); addStat('stress', -18); addStat('patience', 3); },
+        pick(['TOUCHDOWN! Ben and Dad yelled at the TV together. Bonding.', 'Ben explained the whole defensive scheme to nobody.', 'A missed field goal. Ben has never been more personally betrayed.']))),
     });
   } else {
     opts.push({
       label: 'Watch sports highlights', sub: '1 hr · Fun +',
-      act: () => activity(60, () => { addStat('fun', 10); addStat('stress', -4); }, 'Ben watched the same highlight 9 times.'),
+      act: () => api.watchTV(false, () => activity(60, () => { addStat('fun', 10); addStat('stress', -4); }, 'Ben watched the same highlight 9 times.')),
     });
     opts.push({ label: 'When is the next game?', sub: 'Sun 1–8 PM · Mon & Thu 8–11 PM', disabled: true });
   }
@@ -362,7 +362,7 @@ function dadMenu() {
     label: 'Talk to Dad',
     act: () => { const [line, st] = pick(DAD_LINES); addStat('stress', st); UI.toast(line, 'mom'); },
   }];
-  if (footballOn()) opts.push({ label: 'Watch the game with Dad', sub: '2 hr · Fun +++', act: couchMenu });
+  if (footballOn()) opts.push({ label: 'Watch the game with Dad', sub: 'Head to the couch', act: couchMenu });
   UI.menu('Dad', 'Has not left the recliner since 2011.', opts);
 }
 
