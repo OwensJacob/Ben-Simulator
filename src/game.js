@@ -1,0 +1,531 @@
+// Game rules: time, needs, chores, work, shopping and every interaction Ben can perform.
+import * as UI from './ui.js';
+
+export const MIN_PER_SEC = 2; // game minutes per real second (a day ≈ 12 real minutes)
+export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export const S = {
+  minutes: 9 * 60,
+  day: 0, // Sunday
+  dayCount: 1,
+  daysTo40: 30,
+  fullness: 60,
+  energy: 80,
+  fun: 50,
+  stress: 25,
+  patience: 65,
+  anxiety: 0,
+  money: 140,
+  beers: 6,
+  burritos: 0,
+  buzz: 0, // minutes until Ben will drive again
+  leftovers: 0,
+  chore: null, // { type: 'mow' | 'trash', deadline }
+  workedToday: false,
+  missedWork: 0,
+  choresDone: 0,
+  spent: 0,
+  upgrades: { keyboard: false, chair: false, mower: false },
+  over: false,
+};
+
+let api; // provided by main: world, player helpers
+export function init(a) { api = a; }
+
+const clamp = (v, a = 0, b = 100) => Math.max(a, Math.min(b, v));
+export function addStat(k, v) { S[k] = clamp(S[k] + v); }
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+export const isWeekday = () => S.day >= 1 && S.day <= 5;
+export function footballOn() {
+  const h = S.minutes / 60;
+  if (S.day === 0) return h >= 13 && h < 20;
+  if (S.day === 1 || S.day === 4) return h >= 20 && h < 23;
+  return false;
+}
+export function fmtTime(m) {
+  const h = Math.floor(m / 60) % 24;
+  const mm = String(Math.floor(m % 60)).padStart(2, '0');
+  return `${((h + 11) % 12) + 1}:${mm} ${h < 12 ? 'AM' : 'PM'}`;
+}
+const fmtDur = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
+
+// ---------------- Time ----------------
+let accum = 0;
+let grumbleCd = 4;
+let meltdownPending = false;
+
+export function tick(dt) {
+  accum += dt * MIN_PER_SEC;
+  while (accum >= 1 && !S.over) {
+    accum -= 1;
+    minute(false);
+  }
+  if (S.stress >= 100 && !meltdownPending && !S.over) {
+    meltdownPending = true;
+    UI.fade(() => {
+      skip(120);
+      S.stress = 55;
+      addStat('fun', -10);
+      meltdownPending = false;
+      UI.toast('Ben had a meltdown and stared at the wall for two hours.', 'bad');
+    });
+  }
+}
+
+function skip(mins, sleeping = false) {
+  for (let i = 0; i < mins && !S.over; i++) minute(sleeping);
+}
+
+function minute(sleeping) {
+  if (sleeping) {
+    addStat('energy', 0.2);
+    addStat('fullness', -0.03);
+    addStat('stress', -0.03);
+  } else {
+    addStat('fullness', -0.07);
+    addStat('energy', -0.05);
+    addStat('fun', -0.07);
+    if (S.fullness < 15) addStat('stress', 0.05);
+    if (S.fun < 15) addStat('stress', 0.04);
+    if (S.energy < 10) addStat('stress', 0.04);
+  }
+  addStat('patience', -0.004);
+  if (S.buzz > 0) S.buzz--;
+
+  S.minutes++;
+  if (S.minutes >= 1440) {
+    S.minutes = 0;
+    newDay();
+  }
+  const m = S.minutes;
+  if (m === 8 * 60) assignChore();
+  if (S.chore && m > S.chore.deadline && (m - S.chore.deadline) % 60 === 0) {
+    addStat('patience', -8);
+    if (!sleeping) UI.toast(`Mom: "BENJAMIN! ${S.chore.type === 'mow' ? 'The LAWN!' : 'The TRASH!'}"`, 'mom');
+  }
+  if (isWeekday() && m === 17 * 60 && !S.workedToday) {
+    S.missedWork++;
+    addStat('stress', 12);
+    UI.toast(`Boss email: "Missed you today, Ben." (${S.missedWork}/3 strikes)`, 'bad');
+    if (S.missedWork >= 3) return gameOver('Fired.', 'Ben skipped one too many shifts at TechCorp. Mom found out from Linda at church. It was not a good dinner.');
+  }
+  if (S.patience <= 0) gameOver('Kicked out.', "Mom and Dad finally did it. Ben now lives in the blue sedan, which, to be fair, is close to Taco Bell.");
+}
+
+function newDay() {
+  S.day = (S.day + 1) % 7;
+  S.dayCount++;
+  S.daysTo40--;
+  S.workedToday = false;
+  S.leftovers = 0;
+  if (S.dayCount % 3 === 1) api.world.regrowGrass();
+  if (S.daysTo40 <= 0) {
+    gameOver('Happy 40th Birthday, Ben!', `Ben made it to 40 without moving out, getting fired, or speaking to a woman. He did ${S.choresDone} chores and spent $${S.spent.toFixed(2)}, which still haunts him.`);
+  }
+}
+
+function gameOver(title, body) {
+  S.over = true;
+  UI.endScreen(title, body);
+}
+
+// ---------------- Chores ----------------
+export function assignChore() {
+  if (S.chore) return;
+  if (api.world.grassLeft() > 0.5) {
+    S.chore = { type: 'mow', deadline: 18 * 60 };
+    UI.toast('Mom: "Ben, honey, the lawn needs mowing. Before 6, please!"', 'mom');
+  } else {
+    S.chore = { type: 'trash', deadline: 18 * 60 };
+    api.world.trashBag.visible = true;
+    UI.toast('Mom: "Take the trash out to the curb today, sweetie."', 'mom');
+  }
+}
+
+function completeChore() {
+  const type = S.chore?.type;
+  S.chore = null;
+  S.choresDone++;
+  addStat('patience', 20);
+  addStat('stress', 5);
+  UI.toast(pick(['Mom: "Thank you, sweetie! See, that wasn\'t so bad."', 'Mom: "My hero!"', 'Dad: "Look at that. He CAN work."']), 'mom');
+  UI.toast(type === 'mow' ? 'Ben: "I need to lie down for a week."' : 'Ben: "Physical labor: complete. Never again (until tomorrow)."');
+}
+
+const GRUMBLES = [
+  'Ugh. My back.',
+  "This is basically cardio. I didn't sign up for cardio.",
+  'I could be gaming right now.',
+  'Who even needs grass? Gravel. We should get gravel.',
+  'Is this what sweating feels like?',
+  'My legs were built for sitting.',
+  'I work in IT. My hands are for keyboards.',
+  "If Dad wanted a lawn, he shouldn't have had a son.",
+];
+
+/** Called every frame while Ben is doing physical labor. */
+export function labor(dt, kind) {
+  const ease = kind === 'mower' && S.upgrades.mower ? 0.5 : 1;
+  addStat('energy', -0.5 * dt * ease);
+  addStat('stress', 0.35 * dt * ease);
+  grumbleCd -= dt;
+  if (grumbleCd <= 0) {
+    grumbleCd = 6 + Math.random() * 5;
+    UI.toast(`Ben: "${pick(GRUMBLES)}"`);
+  }
+}
+
+export function grassCut() {
+  if (S.chore?.type === 'mow' && api.world.grassLeft() <= 0.04) {
+    api.dropCarried(true);
+    completeChore();
+  }
+}
+
+// ---------------- Activities ----------------
+function activity(mins, apply, text, sleeping = false) {
+  UI.fade(() => {
+    skip(mins, sleeping);
+    if (S.over) return;
+    apply();
+    if (text) UI.toast(text);
+  });
+}
+
+/** Reluctant purchase: Ben argues with himself before any money leaves his wallet. */
+function reluctantBuy(item, onBuy) {
+  if (S.money < item.price) {
+    UI.toast(`Ben can't afford that. Secretly relieved.`);
+    return;
+  }
+  UI.menu(`$${item.price.toFixed(2)}?!`, `Ben: "${item.whine}"`, [
+    {
+      label: 'Ugh... fine. Buy it.',
+      sub: 'Stress + · Fun −',
+      act: () => {
+        S.money -= item.price;
+        S.spent += item.price;
+        addStat('stress', clamp(item.price / 10, 3, 25));
+        addStat('fun', -4);
+        onBuy();
+        UI.toast(`Ben paid $${item.price.toFixed(2)}. He'll be thinking about it for weeks.`, 'bad');
+      },
+    },
+  ], 'Put it back. Walk away.');
+}
+
+function pcMenu() {
+  const kb = S.upgrades.keyboard ? 1.4 : 1;
+  UI.menu("Ben's Battlestation", 'RGB on. Reality off.', [
+    {
+      label: 'Play video games', sub: '1 hr · Fun ++ · Stress −',
+      act: () => activity(60, () => { addStat('fun', 25 * kb); addStat('energy', S.upgrades.chair ? -3 : -8); addStat('stress', -10); },
+        pick(['Ben went 14-2 and only rage-quit twice.', 'Ben got called a slur by a 12-year-old. Classic.', 'Ben carried his team. As usual. Nobody noticed.'])),
+    },
+    {
+      label: 'Browse tech forums', sub: '30 min · Fun + · Stress −',
+      act: () => activity(30, () => { addStat('fun', 10 * kb); addStat('stress', -6); }, 'Ben corrected a stranger about RAM timings. Feels good.'),
+    },
+    {
+      label: 'Spec out a dream PC build', sub: '1 hr · Fun + · will never actually buy it',
+      act: () => activity(60, () => { addStat('fun', 16); addStat('stress', -8); }, 'A $4,200 build. He will never buy it. That is the fun part.'),
+    },
+    {
+      label: "Fix Mom's computer (again)", sub: "30 min · Parents' Patience + · Fun −",
+      act: () => activity(30, () => { addStat('patience', 10); addStat('fun', -5); }, 'Mom "deleted the internet" again. Ben restored the desktop icon. Hero.'),
+    },
+  ]);
+}
+
+function couchMenu() {
+  const opts = [];
+  if (footballOn()) {
+    opts.push({
+      label: 'Watch the football game', sub: `2 hr · Fun +++ · Stress −${S.buzz > 0 ? ' · beer bonus!' : ''}`,
+      act: () => activity(120, () => { addStat('fun', 32 + (S.buzz > 0 ? 15 : 0)); addStat('stress', -18); addStat('patience', 3); },
+        pick(['TOUCHDOWN! Ben and Dad yelled at the TV together. Bonding.', 'Ben explained the whole defensive scheme to nobody.', 'A missed field goal. Ben has never been more personally betrayed.'])),
+    });
+  } else {
+    opts.push({
+      label: 'Watch sports highlights', sub: '1 hr · Fun +',
+      act: () => activity(60, () => { addStat('fun', 10); addStat('stress', -4); }, 'Ben watched the same highlight 9 times.'),
+    });
+    opts.push({ label: 'When is the next game?', sub: 'Sun 1–8 PM · Mon & Thu 8–11 PM', disabled: true });
+  }
+  opts.push({
+    label: 'Nap on the couch', sub: '1 hr · Energy +',
+    act: () => activity(60, () => {}, 'Ben woke up with the remote stuck to his face.', true),
+  });
+  UI.menu('The Couch', footballOn() ? '🏈 THE GAME IS ON' : 'Imprinted with the exact shape of Ben.', opts);
+}
+
+function bedMenu() {
+  const m = S.minutes;
+  const canSleep = m >= 20 * 60 || m < 6 * 60 || S.energy < 30;
+  UI.menu("Ben's Bed", 'Same twin bed since 1998.', [
+    {
+      label: 'Sleep until 7 AM', sub: canSleep ? 'Energy +++' : 'Not tired yet (after 8 PM, or when exhausted)', disabled: !canSleep,
+      act: () => {
+        const mins = ((7 * 60 - S.minutes) + 1440) % 1440;
+        activity(mins, () => {}, 'Ben slept like a 39-year-old: badly, but for a long time.', true);
+      },
+    },
+    { label: 'Nap', sub: '1 hr · Energy +', act: () => activity(60, () => {}, 'A strategic nap.', true) },
+  ]);
+}
+
+function fridgeMenu() {
+  UI.menu('The Fridge', `${S.beers} beer${S.beers === 1 ? '' : 's'} · ${S.burritos} frozen burrito${S.burritos === 1 ? '' : 's'}`, [
+    {
+      label: 'Crack open a beer', sub: S.beers > 0 ? '10 min · Fun + · Stress − · no driving for 2 hrs' : 'None left. Tragic.', disabled: S.beers <= 0,
+      act: () => activity(10, () => { S.beers--; addStat('fun', 10); addStat('stress', -8); S.buzz = Math.max(S.buzz, 0) + 120; },
+        'Crisp. Ben is not driving anywhere for a couple hours.'),
+    },
+    {
+      label: "Eat Mom's leftovers", sub: S.leftovers < 2 ? "15 min · Hunger + · Parents' Patience −" : 'Mom has hidden the rest.', disabled: S.leftovers >= 2,
+      act: () => activity(15, () => { S.leftovers++; addStat('fullness', 25); addStat('patience', -4); }, pick(['Meatloaf. Again.', 'Ben ate the casserole Mom was saving for church.'])),
+    },
+    {
+      label: 'Microwave a frozen burrito', sub: S.burritos > 0 ? '5 min · Hunger +' : 'Buy some at Mega Mart', disabled: S.burritos <= 0,
+      act: () => activity(5, () => { S.burritos--; addStat('fullness', 22); addStat('fun', 3); }, 'Lava on the inside, ice on the outside. Perfect.'),
+    },
+  ]);
+}
+
+const MOM_LINES = [
+  'Mom: "Did you eat today? You look thin." (He does not.)',
+  'Mom: "Your cousin Kevin just bought a house!"',
+  'Mom: "Can you show me how to do the Facebook again?"',
+  'Mom: "I washed your Packers jersey. It was standing up on its own."',
+];
+function momMenu() {
+  const opts = [
+    {
+      label: 'Talk to Mom', sub: 'Risky',
+      act: () => {
+        if (Math.random() < 0.35) {
+          addStat('anxiety', 40);
+          addStat('stress', 6);
+          UI.toast('Mom: "So... have you met any nice girls lately?"', 'mom');
+          UI.toast("Ben's soul briefly leaves his body.", 'bad');
+        } else {
+          addStat('patience', 3);
+          UI.toast(pick(MOM_LINES), 'mom');
+        }
+      },
+    },
+  ];
+  if (S.chore) {
+    opts.push({ label: 'Ask about the chore', act: () => UI.toast(S.chore.type === 'mow' ? 'Mom: "The mower\'s by the side of the house. Just push it over the grass, honey."' : 'Mom: "The bag\'s by the fridge. The bin is at the end of the driveway."', 'mom') });
+  } else {
+    opts.push({
+      label: 'Ask if she needs anything', sub: 'Why would you do this',
+      act: () => {
+        S.chore = { type: 'trash', deadline: Math.min(23 * 60, S.minutes + 4 * 60) };
+        api.world.trashBag.visible = true;
+        addStat('stress', 5);
+        UI.toast('Mom: "Oh! Well, the trash could go out." Ben immediately regrets asking.', 'mom');
+      },
+    });
+  }
+  opts.push({
+    label: 'Give Mom $20 for groceries', sub: "Parents' Patience ++ · costs real money",
+    act: () => reluctantBuy({ price: 20, whine: 'Twenty dollars? That is three Crunchwraps. That is a Party Pack, almost.' }, () => {
+      addStat('patience', 18);
+      UI.toast('Mom: "Oh, Benjamin! That\'s so sweet."', 'mom');
+    }),
+  });
+  UI.menu('Mom', 'She loves you. She would also love you to move out.', opts);
+}
+
+const DAD_LINES = [
+  ['Dad: "When I was your age, I had a mortgage and two kids."', 8],
+  ['Dad: "That sedan still running? Check the oil. You never check the oil."', 2],
+  ['Dad: "The refs were bought. All of them. Every year."', -4],
+  ['Dad: "Your mother says you\'re a computer genius. Can you fix the TV remote?"', 0],
+  ['Dad: *grunts approvingly at the TV*', -3],
+];
+function dadMenu() {
+  const opts = [{
+    label: 'Talk to Dad',
+    act: () => { const [line, st] = pick(DAD_LINES); addStat('stress', st); UI.toast(line, 'mom'); },
+  }];
+  if (footballOn()) opts.push({ label: 'Watch the game with Dad', sub: '2 hr · Fun +++', act: couchMenu });
+  UI.menu('Dad', 'Has not left the recliner since 2011.', opts);
+}
+
+const TACO_MENU = [
+  { name: 'Crunchwrap Supreme', price: 6.49, full: 40, fun: 8 },
+  { name: 'Cheesy Gordita Crunch', price: 5.29, full: 32, fun: 7 },
+  { name: 'Nachos BellGrande', price: 6.19, full: 35, fun: 6 },
+  { name: 'Large Baja Blast', price: 2.99, full: 4, fun: 8, energy: 6 },
+  { name: 'Taco Party Pack (12)', price: 25.99, full: 100, fun: 25 },
+];
+function tacoMenu(driveThru) {
+  if (!driveThru) {
+    addStat('anxiety', 35);
+    UI.toast('The cashier is a woman. "Hi! What can I get you?"', 'bad');
+    if (S.anxiety >= 100) return api.panic();
+  } else {
+    addStat('anxiety', 6);
+  }
+  const opts = TACO_MENU.map((item) => ({
+    label: `${item.name} — $${item.price.toFixed(2)}`,
+    sub: `Hunger +${item.full}${item.fun ? ` · Fun +${item.fun}` : ''}`,
+    disabled: S.money < item.price,
+    act: () => {
+      if (!driveThru) {
+        addStat('anxiety', 15);
+        if (S.anxiety >= 100) {
+          UI.toast('She asked "Is that for here or to go?" Ben could not handle a follow-up question.', 'bad');
+          return api.panic();
+        }
+      }
+      activity(10, () => {
+        S.money -= item.price;
+        S.spent += item.price;
+        addStat('fullness', item.full);
+        addStat('fun', item.fun);
+        if (item.energy) addStat('energy', item.energy);
+        addStat('stress', -4);
+      }, pick(['Taco Bell does not count as spending money. It is an investment.', 'Ben is at peace.', 'Ben ate it in the parking lot. Perfect.']));
+    },
+  }));
+  UI.menu(driveThru ? 'Taco Bell Drive-Thru' : 'Taco Bell', driveThru ? 'A voice through a speaker. Manageable.' : "Don't make eye contact. Point at the menu.", opts);
+}
+
+const MART_ITEMS = [
+  { name: 'Mechanical keyboard', price: 89, sub: 'Gaming is 40% more fun', key: 'keyboard', whine: 'Eighty-nine dollars?! My current keyboard only has three sticky keys.' },
+  { name: 'Gaming chair', price: 179, sub: 'Gaming barely costs energy', key: 'chair', whine: 'I could sit on the floor for free. Humans did that for thousands of years.' },
+  { name: 'Self-propelled mower', price: 249, sub: 'Mowing is half as miserable', key: 'mower', whine: 'Paying money so I do slightly less labor. The ultimate betrayal either way.' },
+  { name: 'Beer 12-pack', price: 15.99, sub: '+12 beers in the fridge', whine: 'Fine. This is basically a utility bill.', buy: () => { S.beers += 12; } },
+  { name: 'Frozen burritos (5)', price: 8.99, sub: '+5 microwave burritos', whine: 'Not Taco Bell, but it will do in an emergency.', buy: () => { S.burritos += 5; } },
+  { name: 'Flowers for Mom', price: 12, sub: "Parents' Patience +25", whine: 'Flowers die in a week. Money is forever.', buy: () => { addStat('patience', 25); } },
+];
+function martMenu() {
+  UI.toast('Ben uses self-checkout. Always. No humans.');
+  UI.menu('Mega Mart', `Wallet: $${S.money.toFixed(2)}. Ben is already sweating about it.`, MART_ITEMS.map((it) => {
+    const owned = it.key && S.upgrades[it.key];
+    return {
+      label: `${it.name} — $${it.price.toFixed(2)}`,
+      sub: owned ? 'Already own it (still annoyed about it)' : it.sub,
+      disabled: owned,
+      act: () => reluctantBuy(it, () => { if (it.key) S.upgrades[it.key] = true; if (it.buy) it.buy(); }),
+    };
+  }));
+}
+
+const IT_STORIES = [
+  'Ben closed 14 tickets. 11 were "have you tried turning it off and on again."',
+  'Someone in Accounting plugged the printer into itself. Ben fixed it. No thanks given.',
+  'Ben reset 9 passwords. All of them were "Password1".',
+  'The CEO\'s "virus" was a sticky note on his monitor.',
+];
+function officeMenu() {
+  const m = S.minutes;
+  const opts = [];
+  if (!isWeekday()) {
+    opts.push({ label: "It's the weekend. The office is closed.", sub: 'Ben has never been happier to see a locked door.', disabled: true });
+  } else if (S.workedToday) {
+    opts.push({ label: 'Already worked today', sub: 'Ben has been useful enough.', disabled: true });
+  } else if (m < 8 * 60) {
+    opts.push({ label: 'Office opens at 8 AM', disabled: true });
+  } else if (m > 16 * 60 + 30) {
+    opts.push({ label: 'Too late — the shift is basically over', disabled: true });
+  } else {
+    const mins = 17 * 60 - m;
+    const hours = mins / 60;
+    const pay = Math.round(hours * 31);
+    opts.push({
+      label: `Work your IT shift until 5 PM (+$${pay})`,
+      sub: `${fmtDur(mins)} · Money + · Energy − · Stress +`,
+      act: () => {
+        if (Math.random() < 0.4) { addStat('anxiety', 25); UI.toast('Linda from HR said "Good morning, Ben!" He said "You too."', 'bad'); }
+        activity(mins, () => {
+          S.workedToday = true;
+          S.money += pay;
+          addStat('energy', -3 * hours);
+          addStat('stress', 2.5 * hours);
+          addStat('fun', hours * 0.5);
+        }, `${pick(IT_STORIES)} (+$${pay})`);
+      },
+    });
+  }
+  UI.menu('TechCorp IT Solutions', 'Ben is the guy who fixes the computers. Mon–Fri, 8 AM–5 PM, $31/hr.', opts);
+}
+
+// ---------------- Interaction list ----------------
+export function buildInteractables() {
+  const W = api.world;
+  const P = api.player;
+  return [
+    { pos: W.spots.pc, r: 1.6, when: 'foot', label: () => 'Use the gaming PC', act: pcMenu },
+    { pos: W.spots.couch, r: 1.8, when: 'foot', label: () => (footballOn() ? 'Watch the football game 🏈' : 'Sit on the couch'), act: couchMenu },
+    { pos: W.spots.bed, r: 1.8, when: 'foot', label: () => 'Go to bed', act: bedMenu },
+    { pos: W.spots.fridge, r: 1.6, when: 'foot', label: () => 'Open the fridge', act: fridgeMenu },
+    { pos: W.spots.mom, r: 1.8, when: 'foot', label: () => 'Talk to Mom', act: momMenu },
+    { pos: W.spots.dad, r: 1.6, when: 'foot', label: () => 'Talk to Dad', act: dadMenu },
+    {
+      pos: W.spots.trashBag, r: 1.6, when: 'foot',
+      label: () => (W.trashBag.visible && !P.carrying ? 'Pick up the trash bag (ugh)' : null),
+      act: () => api.carry('trash'),
+    },
+    {
+      pos: W.spots.bin, r: 2, when: 'foot',
+      label: () => (P.carrying === 'trash' ? 'Throw the trash in the bin' : null),
+      act: () => { api.dropCarried(false); if (S.chore?.type === 'trash') completeChore(); },
+    },
+    {
+      pos: W.mowerHome, r: 1.8, when: 'foot',
+      label: () => {
+        if (P.carrying === 'mower') return 'Put the mower away';
+        if (!P.carrying) return W.grassLeft() > 0 ? 'Push the lawn mower (ugh...)' : 'Admire the mower. From a distance.';
+        return null;
+      },
+      act: () => {
+        if (P.carrying === 'mower') api.dropCarried(true);
+        else if (W.grassLeft() > 0) api.carry('mower');
+        else UI.toast('Ben: "The lawn is already mowed. I am not doing that again."');
+      },
+    },
+    {
+      pos: api.car.pos, r: 3, when: 'foot',
+      label: () => (P.carrying ? null : 'Get in the blue sedan'),
+      act: () => {
+        if (S.buzz > 0) {
+          UI.toast(`Ben had a beer. Ben doesn't drink and drive. (${fmtDur(S.buzz)} to go)`);
+          return;
+        }
+        api.enterCar();
+      },
+    },
+    { pos: W.spots.tacoCounter, r: 2.4, when: 'foot', label: () => 'Order at the Taco Bell counter', act: () => tacoMenu(false) },
+    { pos: W.spots.driveThru, r: 3.5, when: 'car', label: () => 'Order at the drive-thru', act: () => tacoMenu(true) },
+    { pos: W.spots.mart, r: 2.4, when: 'foot', label: () => 'Shop at Mega Mart (reluctantly)', act: martMenu },
+    { pos: W.spots.office, r: 2.4, when: 'foot', label: () => 'Enter TechCorp', act: officeMenu },
+  ];
+}
+
+// ---------------- HUD info ----------------
+export function hudInfo(P) {
+  const objectives = [];
+  if (S.chore) {
+    const late = S.minutes > S.chore.deadline;
+    const what = S.chore.type === 'mow'
+      ? `Mow the lawn (${Math.round((1 - api.world.grassLeft()) * 100)}% done)`
+      : 'Take the trash out to the bin';
+    objectives.push(`🧹 Chore: ${what} — ${late ? '<b class="late">LATE</b>' : 'due 6 PM'}`);
+  }
+  if (isWeekday() && !S.workedToday && S.minutes <= 16 * 60 + 30) objectives.push('💼 Work at TechCorp (8 AM – 5 PM)');
+  if (footballOn()) objectives.push('🏈 Football is on!');
+  if (S.fullness < 25) objectives.push('🌮 Ben is hungry. Taco Bell is calling.');
+  if (S.energy < 20) objectives.push('😴 Ben needs sleep.');
+  objectives.push(`🎂 Survive to 40 (${S.daysTo40} days)`);
+
+  const status = [];
+  if (S.buzz > 0) status.push(`🍺 No driving: ${fmtDur(S.buzz)}`);
+  if (P.carrying) status.push(P.carrying === 'mower' ? '🔧 Pushing the mower' : '🗑️ Carrying trash');
+  if (S.anxiety > 60) status.push('😰 A woman is nearby');
+  return { dayName: DAYS[S.day], time: fmtTime(S.minutes), objectives, status };
+}
