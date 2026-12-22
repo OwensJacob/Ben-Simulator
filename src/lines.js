@@ -4,7 +4,6 @@ export const LINES = {
   home: [
     'I should really clean my keyboard. Tomorrow.',
     'Thirty-nine is basically twenty-nine with better credit.',
-    'Rent-free is a lifestyle choice. A smart one.',
     'I wonder if the guild needs me.',
     'Mom moved my stuff again. I had a system.',
     'One day I will have my own place. With fibre.',
