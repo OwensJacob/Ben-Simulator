@@ -1,4 +1,6 @@
 // DOM HUD: stat bars, clock, toasts, prompts, menus and screen fades.
+import { sfx } from './audio.js';
+
 const $ = (id) => document.getElementById(id);
 
 let menuOpen = false;
@@ -78,6 +80,7 @@ export function say(anchor, text) {
   line.className = 'bubble';
   line.textContent = text;
   b.el.appendChild(line);
+  sfx.pop();
   while (b.el.children.length > 2) b.el.firstChild.remove();
   const life = 3200 + text.length * 45;
   setTimeout(() => line.classList.add('out'), life);
@@ -136,6 +139,7 @@ export function setPrompt(text) {
  */
 export function menu(title, sub, options, leaveLabel = 'Leave') {
   menuOpen = true;
+  sfx.open();
   setPrompt('');
   $('modalTitle').textContent = title;
   $('modalSub').textContent = sub || '';
@@ -148,6 +152,7 @@ export function menu(title, sub, options, leaveLabel = 'Leave') {
     btn.disabled = !!o.disabled;
     btn.innerHTML = `<span class="opt-label">${o.label}</span>${o.sub ? `<span class="opt-sub">${o.sub}</span>` : ''}`;
     btn.onclick = () => {
+      sfx.click();
       closeMenu();
       if (o.act) o.act();
     };
@@ -174,6 +179,7 @@ export function fade(mid) {
 
 export function endScreen(title, body) {
   closeMenu();
+  sfx.gameOver();
   const el = $('end');
   $('endTitle').textContent = title;
   $('endBody').textContent = body;

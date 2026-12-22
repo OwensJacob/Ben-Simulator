@@ -1,9 +1,12 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Sky } from 'three/addons/objects/Sky.js';
 import { buildWorld, HOUSE } from './world.js';
 import { makeBen, animateWalk, makeBeerBottle, makeFood } from './models.js';
 import * as UI from './ui.js';
 import * as G from './game.js';
+import * as Audio from './audio.js';
+
+const { sfx } = Audio;
 
 const { S } = G;
 
@@ -14,30 +17,88 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 0.45;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const DAY_SKY = new THREE.Color(0xa8d0ef);
-const DUSK_SKY = new THREE.Color(0xf0a070);
-const NIGHT_SKY = new THREE.Color(0x0c1430);
-scene.background = DAY_SKY.clone();
-scene.fog = new THREE.Fog(scene.background, 90, 190);
-// Soft image-based lighting so paint, glass and metal have something to reflect.
-scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.45;
+const HAZE_DAY = new THREE.Color(0x9fc0de);
+const HAZE_DUSK = new THREE.Color(0xe8a070);
+const HAZE_NIGHT = new THREE.Color(0x070b18);
+scene.fog = new THREE.Fog(HAZE_DAY.clone(), 110, 420);
 
-const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 400);
-const hemi = new THREE.HemisphereLight(0xdfefff, 0x4a6b3a, 0.9);
-const sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 3000);
+
+// ---- Sky: physically based atmosphere with a visible sun disc ----
+const sky = new Sky();
+sky.scale.setScalar(2000);
+sky.material.fog = false;
+Object.assign(sky.material.uniforms.turbidity, { value: 2.5 });
+Object.assign(sky.material.uniforms.rayleigh, { value: 2.2 });
+Object.assign(sky.material.uniforms.mieCoefficient, { value: 0.004 });
+Object.assign(sky.material.uniforms.mieDirectionalG, { value: 0.82 });
+scene.add(sky);
+
+// The same sky, rendered into an environment map, lights and reflects off everything.
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene();
+const envSky = new Sky();
+envSky.scale.setScalar(2000);
+envSky.material.uniforms = sky.material.uniforms; // share sun position and atmosphere
+envScene.add(envSky);
+let envRT = null;
+let envAt = -999;
+function refreshEnvironment() {
+  const next = pmrem.fromScene(envScene, 0, 1, 2500);
+  scene.environment = next.texture;
+  if (envRT) envRT.dispose();
+  envRT = next;
+}
+
+// Stars and a moon for the night side.
+const starGeo = new THREE.BufferGeometry();
+{
+  const pts = [];
+  for (let i = 0; i < 900; i++) {
+    const u = Math.random() * 2 - 1;
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(1 - u * u);
+    if (u < 0.03) continue; // above the horizon only
+    pts.push(r * Math.cos(a) * 1800, u * 1800, r * Math.sin(a) * 1800);
+  }
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+}
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }));
+const moon = new THREE.Mesh(new THREE.SphereGeometry(28, 24, 16), new THREE.MeshBasicMaterial({ color: 0xf3f1e4, fog: false, transparent: true }));
+scene.add(stars, moon);
+
+const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x5a7048, 0.5);
+const sun = new THREE.DirectionalLight(0xfff1d6, 3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
 sun.shadow.normalBias = 0.03;
-Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 150 });
+Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 260 });
 sun.shadow.bias = -0.0005;
 scene.add(hemi, sun, sun.target);
+const sunDir = new THREE.Vector3();
+const SUN_WARM = new THREE.Color(0xff9a55);
+const SUN_WHITE = new THREE.Color(0xfff4e2);
+const MOON_BLUE = new THREE.Color(0x9db8ff);
 
 const world = buildWorld(scene);
+
+// Lights that come on after dark: street lamps and the lamps inside the house.
+const nightLights = [];
+for (let x = -90; x <= 90; x += 30) {
+  const l = new THREE.PointLight(0xffd9a0, 0, 26, 1.6);
+  l.position.set(x, 4, 5.2);
+  nightLights.push(l);
+}
+for (const [x, z] of [[-6.5, -13], [3.5, -13]]) {
+  const l = new THREE.PointLight(0xffe2b8, 0, 18, 1.4);
+  l.position.set(x, 2.6, z);
+  nightLights.push(l);
+}
+scene.add(...nightLights);
 
 // ---------------- Ben & his car ----------------
 const ben = makeBen();
@@ -63,6 +124,12 @@ function carry(kind) {
     player.anim = { t: 0, update: updatePullStart, pulls: 0 };
     placeMower(0, false);
     UI.toast('Ben: "Fine. FINE."');
+  } else if (kind === 'laundry') {
+    world.laundry.visible = false;
+    world.carriedLaundry.visible = true;
+    ben.group.add(world.carriedLaundry);
+    world.carriedLaundry.position.set(0.1, 1.05, 0.3);
+    UI.toast('Ben: "The floor IS a shelf. It\'s just a big one."');
   } else {
     world.trashBag.visible = true;
     ben.armR.add(world.trashBag);
@@ -79,6 +146,9 @@ function dropCarried(returnHome) {
     ben.group.rotation.x = 0;
     ben.head.rotation.x = 0;
     player.lean = 0;
+  } else if (player.carrying === 'laundry') {
+    world.carriedLaundry.visible = false;
+    world.shelfClothes.visible = true;
   } else if (player.carrying === 'trash') {
     scene.add(world.trashBag);
     world.trashBag.visible = false;
@@ -193,19 +263,21 @@ function updatePullStart(dt) {
   ben.group.position.copy(player.pos);
   ben.group.rotation.set(bend, player.heading, 0);
   placeMower(bend, a.pulls >= 2 || pull > 0.5);
-  if (a.pulls === 0 && u > 0.3) { a.pulls = 1; UI.say(mowerAnchor, '*sputter... cough*'); }
-  if (a.pulls === 1 && u > 0.66) { a.pulls = 2; UI.say(mowerAnchor, 'VRRRRRMMMM'); }
+  if (a.pulls === 0 && u > 0.3) { a.pulls = 1; sfx.sputter(); UI.say(mowerAnchor, '*sputter... cough*'); }
+  if (a.pulls === 1 && u > 0.66) { a.pulls = 2; sfx.sputter(); sfx.rev(); UI.say(mowerAnchor, 'VRRRRRMMMM'); }
   if (u >= 1) { player.anim = null; player.lean = bend; }
 }
 
 function enterCar() {
   player.inCar = true;
+  sfx.door();
   ben.group.visible = false;
   UI.toast('Ben gets into the blue sedan. W/S to drive, A/D to steer, Space to brake, E to get out.');
 }
 
 function exitCar() {
   player.inCar = false;
+  sfx.door();
   car.speed = 0;
   const left = new THREE.Vector3(Math.cos(car.heading), 0, -Math.sin(car.heading));
   player.pos.copy(car.pos).addScaledVector(left, 1.9);
@@ -230,6 +302,7 @@ function panic() {
   player.panic = 1.5;
   S.anxiety = 55;
   G.addStat('stress', 8);
+  sfx.panic();
   UI.toast('AAAH. Ben panics and power-walks away.', 'bad');
 }
 
@@ -289,10 +362,14 @@ function updateConsume(dt) {
   // Each bite lands at the top of a lift: crunch, and the food gets smaller.
   if (prop.bites && a.bite < 3 && sipPhase > a.bite + 0.5) {
     a.bite++;
+    sfx.crunch();
     prop.obj.scale.setScalar((prop.size ?? 1) * (1 - a.bite * 0.2));
     UI.toast(`Ben: "${['*CRUNCH*', '*crunch crunch*', 'Mmmf. So good.'][a.bite - 1]}"`);
   }
+  // Drinks: a gulp at the top of each lift.
+  if (!prop.bites && a.bite < 3 && sipPhase > a.bite + 0.5) { a.bite++; sfx.gulp(); }
   if (u >= 1) {
+    if (prop === PROPS.beer) sfx.ahh();
     player.anim = null;
     prop.obj.visible = false;
     ben.armR.rotation.y = 0;
@@ -357,6 +434,7 @@ function updateWatch(dt) {
 
   if (!a.cheered && u > 0.5) {
     a.cheered = true;
+    if (a.bigGame) sfx.cheer(); else sfx.pop();
     if (a.bigGame) {
       UI.toast('Ben: "TOUCHDOWN!!"');
       UI.toast('Dad: "THAT\'S WHAT I\'M TALKING ABOUT!"');
@@ -401,6 +479,7 @@ window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (!started || S.over) return;
   if (e.code === 'Escape' && UI.isMenuOpen()) UI.closeMenu();
+  if (e.code === 'KeyM') UI.toast(Audio.toggleMute() ? 'Sound off (M to turn back on)' : 'Sound on');
   if (e.code === 'KeyE' && !UI.isBusy() && !player.anim && current) current.act();
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -482,6 +561,7 @@ function updateOnFoot(dt) {
   }
   if (player.carrying === 'mower') speed = S.upgrades.mower ? 4 : 2.6;
   if (player.carrying === 'trash') speed = 3;
+  if (player.carrying === 'laundry') speed = 3.2;
 
   if (player.panic > 0) {
     player.panic -= dt;
@@ -494,9 +574,13 @@ function updateOnFoot(dt) {
     dir.normalize();
     player.pos.addScaledVector(dir, speed * dt);
     player.heading = angleLerp(player.heading, Math.atan2(dir.x, dir.z), Math.min(1, dt * 12));
+    const before = Math.floor(player.walkT / Math.PI);
     player.walkT += dt * speed * 2.3;
+    if (Math.floor(player.walkT / Math.PI) !== before) sfx.step();
   }
+  player.moving = moving;
   resolve(player.pos, 0.4);
+  player.pos.y = THREE.MathUtils.lerp(player.pos.y, world.groundAt(player.pos.x, player.pos.z), Math.min(1, dt * 18)); // step up onto curbs
   animateWalk(ben, player.walkT, moving ? 1 : 0);
   if (player.carrying === 'mower') {
     // Lean into it while pushing, both hands on the grip, head down.
@@ -508,11 +592,15 @@ function updateOnFoot(dt) {
     placeMower(player.lean, true);
     const f = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading));
     const mp = player.pos.clone().addScaledVector(f, MOWER_DIST);
-    const cut = moving && world.cutGrassAt(mp.x, mp.z, 1.3) > 0;
+    const cut = moving && world.cutGrassAt(mp.x, mp.z, 0.8) > 0;
     ben.group.position.copy(player.pos);
     ben.group.rotation.set(player.lean, player.heading, 0);
     mowerEffects(dt, moving, cut);
-    if (cut) G.grassCut();
+    if (cut) { sfx.cut(); G.grassCut(); }
+  } else if (player.carrying === 'laundry') {
+    // Arms wrapped around the armful
+    ben.armL.rotation.x = ben.armR.rotation.x = -0.35;
+    ben.elbowL.rotation.x = ben.elbowR.rotation.x = -1.45;
   } else if (player.carrying === 'trash') {
     ben.armR.rotation.x = 0;
   }
@@ -520,7 +608,7 @@ function updateOnFoot(dt) {
 
   ben.group.position.copy(player.pos);
   ben.group.rotation.set(player.carrying === 'mower' ? player.lean : 0, player.heading, 0);
-  if (!moving) ben.group.position.y = Math.sin(performance.now() * 0.002) * 0.01; // breathing
+  if (!moving) ben.group.position.y += Math.sin(performance.now() * 0.002) * 0.01; // breathing
 }
 
 function updateCar(dt) {
@@ -549,6 +637,7 @@ function updateCar(dt) {
   if (hit) {
     if (Math.abs(car.speed) > 8 && car.bumpCd <= 0) {
       car.bumpCd = 4;
+      sfx.bump();
       G.addStat('stress', 6);
       UI.toast(pick(['Ben: "Who put that there?!"', "Ben's insurance premium just went up.", 'Ben: "Dad is going to notice that dent."']), 'bad');
     }
@@ -556,6 +645,7 @@ function updateCar(dt) {
   }
   for (const w of world.car.wheels) w.rotation.x += (car.speed * dt) / 0.38;
   world.car.wheels[0].rotation.y = world.car.wheels[1].rotation.y = steer * 0.4;
+  car.pos.y = THREE.MathUtils.lerp(car.pos.y, world.groundAt(car.pos.x, car.pos.z), Math.min(1, dt * 12));
   player.pos.copy(car.pos);
 }
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -565,6 +655,7 @@ function updateNPCs(dt) {
   let nearest = Infinity;
   for (const n of world.npcs) {
     const g = n.h.group;
+    g.position.y = world.groundAt(g.position.x, g.position.z);
     if (n.speed > 0) {
       g.position.x += n.dir * n.speed * dt;
       if (g.position.x > n.bx) n.dir = -1;
@@ -583,6 +674,7 @@ function updateNPCs(dt) {
       n.h.armR.rotation.x = -2.6;
       setTimeout(() => { n.h.armR.rotation.x = 0; }, 900);
       G.addStat('anxiety', 25);
+      sfx.gasp();
       const line = pick(['Hi there!', 'Nice day, huh?', 'Oh, excuse me!', 'Hey!', 'Love your car!']);
       if (!UI.say(n.anchor, line)) UI.toast(`Woman: "${line}"`, 'bad');
       UI.toast(`Ben: "${pick(["(Don't make eye contact. Don't make eye contact.)", '(Act natural. What do natural people do with their arms?)', '(Abort. ABORT.)'])}"`);
@@ -594,29 +686,63 @@ function updateNPCs(dt) {
   if (S.anxiety >= 100 && !player.inCar && player.panic <= 0) panic();
 }
 
+let nightAmt = 0;
+let isInside = true;
 function updateLighting() {
   const h = S.minutes / 60;
   const sm = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
-  const day = sm(5.5, 8, h) * (1 - sm(18, 20.5, h));
-  const dusk = Math.max(0, 1 - Math.abs(h - 19) / 1.3) + Math.max(0, 1 - Math.abs(h - 6.6) / 1.0) * 0.6;
-  sun.intensity = 0.15 + 2.1 * day;
-  hemi.intensity = 0.4 + 0.55 * day;
-  scene.background.copy(NIGHT_SKY).lerp(DAY_SKY, day).lerp(DUSK_SKY, Math.min(0.6, dusk * 0.6));
-  scene.fog.color.copy(scene.background);
-  const ang = ((h - 6) / 12) * Math.PI;
-  const t = player.pos;
-  sun.position.set(t.x + Math.cos(ang) * 40, 15 + Math.max(0, Math.sin(ang)) * 45, t.z + 25);
+  // The sun rises in the east at 6, peaks at noon (leaning south), and sets in the west at 18:30.
+  const ang = ((h - 6) / 12.5) * Math.PI;
+  sunDir.set(Math.cos(ang), Math.sin(ang) * 0.92, 0.4).normalize();
+  const elev = sunDir.y; // -1..1
+  const day = sm(-0.08, 0.22, elev);
+  const dusk = Math.max(0, 1 - Math.abs(elev - 0.04) / 0.22);
+  const night = 1 - sm(-0.25, 0.02, elev);
+
+  sky.material.uniforms.sunPosition.value.copy(sunDir);
+  sky.position.copy(camera.position);
+  stars.position.copy(camera.position);
+  stars.material.opacity = night * 0.9;
+  moon.position.copy(camera.position).addScaledVector(sunDir, -1500);
+  moon.material.opacity = night;
+  moon.visible = night > 0.01;
+
+  // One directional light: the sun by day, a dim blue moon at night.
+  const t = player.inCar ? car.pos : player.pos;
+  const useMoon = elev < -0.06;
+  const dir = useMoon ? sunDir.clone().negate() : sunDir.clone();
+  dir.y = Math.max(dir.y, 0.12); // keep shadows from stretching to infinity at the horizon
+  sun.position.copy(t).addScaledVector(dir.normalize(), 120);
   sun.target.position.copy(t);
-  const night = 1 - day;
-  for (const m of world.lampMats) m.emissiveIntensity = night * 1.5;
-  world.windowMat.emissiveIntensity = night * 1.2;
-  scene.environmentIntensity = 0.12 + 0.33 * day;
+  if (useMoon) {
+    sun.color.copy(MOON_BLUE);
+    sun.intensity = 1.6 * night;
+  } else {
+    sun.color.copy(SUN_WARM).lerp(SUN_WHITE, sm(0.05, 0.4, elev));
+    sun.intensity = 6.5 * sm(-0.1, 0.2, elev);
+  }
+  hemi.intensity = 0.7 + 0.1 * day;
+  scene.environmentIntensity = 0.3 + 0.35 * day;
+  scene.fog.color.copy(HAZE_NIGHT).lerp(HAZE_DAY, day).lerp(HAZE_DUSK, dusk * 0.55 * (1 - night));
+
+  // Re-bake the sky into the environment map when the sun has moved noticeably.
+  if (Math.abs(S.minutes - envAt) > 12) {
+    envAt = S.minutes;
+    refreshEnvironment();
+  }
+
+  const dark = 1 - day;
+  nightAmt = night;
+  for (const l of nightLights) l.intensity = dark * 60;
+  for (const m of world.lampMats) m.emissiveIntensity = dark * 2.5;
+  world.windowMat.emissiveIntensity = dark * 2;
 }
 
 function updateCamera(dt) {
   const target = player.inCar ? car.pos : player.pos;
   const inside = !player.inCar && target.x > HOUSE.minX && target.x < HOUSE.maxX && target.z > HOUSE.minZ && target.z < HOUSE.maxZ;
   world.setCutaway(inside);
+  isInside = inside;
   // Entering the house or the car nudges the camera to a sensible angle once;
   // after that the player is free to drag it anywhere.
   const mode = player.inCar ? 'car' : inside ? 'inside' : 'foot';
@@ -694,6 +820,9 @@ function loop() {
   hudT -= dt;
   if (hudT <= 0) {
     hudT = 0.15;
+    Audio.setMower(player.carrying === 'mower' && !player.anim, !!player.moving);
+    Audio.setCar(player.inCar, car.speed);
+    Audio.setAmbient({ night: nightAmt, inside: isInside, tv: G.footballOn() });
     UI.updateHUD(S, G.hudInfo(player));
   }
   renderer.render(scene, camera);
@@ -702,6 +831,7 @@ function loop() {
 UI.initHUD();
 document.getElementById('startBtn').onclick = () => {
   document.getElementById('title').classList.add('hidden');
+  Audio.init();
   started = true;
   clock.getDelta();
   G.assignChore();

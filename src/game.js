@@ -1,5 +1,6 @@
 // Game rules: time, needs, chores, work, shopping and every interaction Ben can perform.
 import * as UI from './ui.js';
+import { sfx } from './audio.js';
 
 export const MIN_PER_SEC = 2; // game minutes per real second (a day ≈ 12 real minutes)
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -102,7 +103,8 @@ function minute(sleeping) {
   if (m === 8 * 60) assignChore();
   if (S.chore && m > S.chore.deadline && (m - S.chore.deadline) % 60 === 0) {
     addStat('patience', -8);
-    if (!sleeping) UI.toast(`Mom: "BENJAMIN! ${S.chore.type === 'mow' ? 'The LAWN!' : 'The TRASH!'}"`, 'mom');
+    if (!sleeping) sfx.nag();
+    if (!sleeping) UI.toast(`Mom: "BENJAMIN! ${CHORES[S.chore.type].nag}"`, 'mom');
   }
   if (isWeekday() && m === 17 * 60 && !S.workedToday) {
     S.missedWork++;
@@ -120,6 +122,8 @@ function newDay() {
   S.workedToday = false;
   S.leftovers = 0;
   if (S.dayCount % 3 === 1) api.world.regrowGrass();
+  // Ben's clothes find their way back onto the floor overnight.
+  if (api.player.carrying !== 'laundry') { api.world.laundry.visible = true; api.world.shelfClothes.visible = false; }
   if (S.daysTo40 <= 0) {
     gameOver('Happy 40th Birthday, Ben!', `Ben made it to 40 without moving out, getting fired, or speaking to a woman. He did ${S.choresDone} chores and spent $${S.spent.toFixed(2)}, which still haunts him.`);
   }
@@ -131,22 +135,42 @@ function gameOver(title, body) {
 }
 
 // ---------------- Chores ----------------
+const CHORES = {
+  mow: {
+    ask: 'Mom: "Ben, honey, the lawn needs mowing. Before 6, please!"',
+    nag: 'The LAWN!',
+    help: 'Mom: "The mower\'s by the side of the house. Just push it over the grass, honey."',
+    what: () => `Mow the lawn (${Math.round((1 - api.world.grassLeft()) * 100)}% done)`,
+  },
+  trash: {
+    ask: 'Mom: "Take the trash out to the curb today, sweetie."',
+    nag: 'The TRASH!',
+    help: 'Mom: "The bag\'s by the fridge. The bin is at the end of the driveway."',
+    what: () => 'Take the trash out to the bin',
+  },
+  laundry: {
+    ask: 'Mom: "Benjamin, your clothes are all over your floor again. Put them away!"',
+    nag: 'Your CLOTHES!',
+    help: 'Mom: "They\'re in a heap on your bedroom floor. The shelf is right there by the wall."',
+    what: () => 'Put your clothes away on the shelf',
+  },
+};
+
 export function assignChore() {
   if (S.chore) return;
-  if (api.world.grassLeft() > 0.5) {
-    S.chore = { type: 'mow', deadline: 18 * 60 };
-    UI.toast('Mom: "Ben, honey, the lawn needs mowing. Before 6, please!"', 'mom');
-  } else {
-    S.chore = { type: 'trash', deadline: 18 * 60 };
-    api.world.trashBag.visible = true;
-    UI.toast('Mom: "Take the trash out to the curb today, sweetie."', 'mom');
-  }
+  let type = 'trash';
+  if (api.world.grassLeft() > 0.5) type = 'mow';
+  else if (api.world.laundry.visible && S.dayCount % 2 === 0) type = 'laundry';
+  S.chore = { type, deadline: 18 * 60 };
+  if (type === 'trash') api.world.trashBag.visible = true;
+  UI.toast(CHORES[type].ask, 'mom');
 }
 
 function completeChore() {
   const type = S.chore?.type;
   S.chore = null;
   S.choresDone++;
+  sfx.done();
   addStat('patience', 20);
   addStat('stress', 5);
   UI.toast(pick(['Mom: "Thank you, sweetie! See, that wasn\'t so bad."', 'Mom: "My hero!"', 'Dad: "Nice work, son. Grab a beer, you earned it."']), 'mom');
@@ -177,7 +201,7 @@ export function labor(dt, kind) {
 }
 
 export function grassCut() {
-  if (S.chore?.type === 'mow' && api.world.grassLeft() <= 0.04) {
+  if (S.chore?.type === 'mow' && api.world.grassLeft() === 0) {
     api.dropCarried(true);
     completeChore();
   }
@@ -204,6 +228,7 @@ function reluctantBuy(item, onBuy) {
       label: 'Ugh... fine. Buy it.',
       sub: 'Stress + · Fun −',
       act: () => {
+        sfx.buy();
         S.money -= item.price;
         S.spent += item.price;
         addStat('stress', clamp(item.price / 10, 3, 25));
@@ -326,7 +351,7 @@ function momMenu() {
     },
   ];
   if (S.chore) {
-    opts.push({ label: 'Ask about the chore', act: () => UI.toast(S.chore.type === 'mow' ? 'Mom: "The mower\'s by the side of the house. Just push it over the grass, honey."' : 'Mom: "The bag\'s by the fridge. The bin is at the end of the driveway."', 'mom') });
+    opts.push({ label: 'Ask about the chore', act: () => UI.toast(CHORES[S.chore.type].help, 'mom') });
   } else {
     opts.push({
       label: 'Ask if she needs anything', sub: 'Why would you do this',
@@ -393,6 +418,7 @@ function tacoMenu(driveThru) {
           return api.panic();
         }
       }
+      sfx.buy();
       api.eat(item.prop ?? 'taco', () => activity(10, () => {
         S.money -= item.price;
         S.spent += item.price;
@@ -483,6 +509,23 @@ export function buildInteractables() {
       act: () => api.carry('trash'),
     },
     {
+      pos: W.spots.laundry, r: 1.5, when: 'foot',
+      label: () => (W.laundry.visible && !P.carrying ? 'Pick up your clothes (ugh)' : null),
+      act: () => api.carry('laundry'),
+    },
+    {
+      pos: W.spots.shelf, r: 1.6, when: 'foot',
+      label: () => (P.carrying === 'laundry' ? 'Put the clothes away' : null),
+      act: () => {
+        api.dropCarried(false);
+        if (S.chore?.type === 'laundry') completeChore();
+        else {
+          addStat('patience', 6);
+          UI.toast('Ben put his clothes away without being asked. Mom will be suspicious.');
+        }
+      },
+    },
+    {
       pos: W.spots.bin, r: 2, when: 'foot',
       label: () => (P.carrying === 'trash' ? 'Throw the trash in the bin' : null),
       act: () => { api.dropCarried(false); if (S.chore?.type === 'trash') completeChore(); },
@@ -523,9 +566,7 @@ export function hudInfo(P) {
   const objectives = [];
   if (S.chore) {
     const late = S.minutes > S.chore.deadline;
-    const what = S.chore.type === 'mow'
-      ? `Mow the lawn (${Math.round((1 - api.world.grassLeft()) * 100)}% done)`
-      : 'Take the trash out to the bin';
+    const what = CHORES[S.chore.type].what();
     objectives.push(`🧹 Chore: ${what} — ${late ? '<b class="late">LATE</b>' : 'due 6 PM'}`);
   }
   if (isWeekday() && !S.workedToday && S.minutes <= 16 * 60 + 30) objectives.push('💼 Work at TechCorp (8 AM – 5 PM)');
@@ -536,7 +577,7 @@ export function hudInfo(P) {
 
   const status = [];
   if (S.buzz > 0) status.push(`🍺 No driving: ${fmtDur(S.buzz)}`);
-  if (P.carrying) status.push(P.carrying === 'mower' ? '🔧 Pushing the mower' : '🗑️ Carrying trash');
+  if (P.carrying) status.push({ mower: '🔧 Pushing the mower', trash: '🗑️ Carrying trash', laundry: '🧺 Carrying laundry' }[P.carrying]);
   if (S.anxiety > 60) status.push('😰 A woman is nearby');
   return { dayName: DAYS[S.day], time: fmtTime(S.minutes), objectives, status };
 }

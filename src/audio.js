@@ -1,0 +1,238 @@
+// All sound is synthesized with the Web Audio API: no audio files.
+let ctx = null;
+let master;
+let musicBus;
+let sfxBus;
+let noiseBuf;
+let muted = false;
+const loops = {};
+const amb = { night: 0, inside: false, tv: false };
+
+const now = () => ctx.currentTime;
+
+function gainNode(value, dest) {
+  const g = ctx.createGain();
+  g.gain.value = value;
+  g.connect(dest);
+  return g;
+}
+
+/** A single pitched blip with a fast attack and exponential decay. */
+function tone(freq, dur, { type = 'sine', vol = 0.2, slideTo, delay = 0, dest = sfxBus, attack = 0.005 } = {}) {
+  if (!ctx) return;
+  const t = now() + delay;
+  const o = ctx.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(dest);
+  o.start(t);
+  o.stop(t + dur + 0.05);
+}
+
+/** A burst of filtered noise. */
+function noise(dur, { vol = 0.2, filter = 'bandpass', freq = 1000, q = 1, slideTo, delay = 0, dest = sfxBus, attack = 0.004 } = {}) {
+  if (!ctx) return;
+  const t = now() + delay;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const f = ctx.createBiquadFilter();
+  f.type = filter;
+  f.frequency.setValueAtTime(freq, t);
+  if (slideTo) f.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  f.Q.value = q;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f).connect(g).connect(dest);
+  src.start(t, Math.random());
+  src.stop(t + dur + 0.05);
+}
+
+// ---------------- Music: a laid-back generative loop ----------------
+const BPM = 84;
+const STEP = 60 / BPM / 2; // eighth notes
+const midi = (n) => 440 * 2 ** ((n - 69) / 12);
+// Cmaj7 - Am7 - Fmaj7 - G7, one bar each
+const CHORDS = [[48, 52, 55, 59], [45, 48, 52, 55], [41, 45, 48, 52], [43, 47, 50, 53]];
+const ARP = [0, 2, 1, 3, 2, 1, 3, 2];
+const MELODY = [72, 74, 76, 79, 81, 84];
+let step = 0;
+let nextStepAt = 0;
+
+function scheduleStep(i, t) {
+  const bar = Math.floor(i / 8) % 4;
+  const s = i % 8;
+  const chord = CHORDS[bar];
+  const d = t - now();
+  if (s === 0) {
+    for (const n of chord) tone(midi(n + 12), STEP * 8.2, { type: 'triangle', vol: 0.05, delay: d, dest: musicBus, attack: 0.25 }); // pad
+  }
+  if (s === 0 || s === 3 || s === 6) tone(midi(chord[0] - 12), STEP * 1.8, { type: 'sine', vol: 0.3, delay: d, dest: musicBus, attack: 0.01 }); // bass
+  tone(midi(chord[ARP[s]] + 24), STEP * 1.4, { type: 'sine', vol: 0.06, delay: d, dest: musicBus }); // arpeggio
+  if (s === 0 || s === 4) tone(110, 0.16, { vol: 0.35, slideTo: 42, delay: d, dest: musicBus }); // kick
+  if (s === 2 || s === 6) noise(0.09, { vol: 0.07, filter: 'highpass', freq: 5000, delay: d, dest: musicBus }); // snare-ish
+  if (s % 2 === 1) noise(0.03, { vol: 0.03, filter: 'highpass', freq: 8000, delay: d, dest: musicBus }); // hat
+  // A sparse wandering melody on every other pass through the progression
+  if (Math.floor(i / 32) % 2 === 1 && (s === 0 || s === 3 || s === 5) && Math.random() < 0.7) {
+    const n = MELODY[Math.floor(Math.random() * MELODY.length)];
+    tone(midi(n), STEP * 2.5, { type: 'triangle', vol: 0.07, delay: d, dest: musicBus, attack: 0.02 });
+  }
+}
+
+function musicTick() {
+  if (!ctx || ctx.state !== 'running') return;
+  if (nextStepAt < now()) nextStepAt = now() + 0.05;
+  while (nextStepAt < now() + 0.35) {
+    scheduleStep(step++, nextStepAt);
+    nextStepAt += STEP;
+  }
+}
+
+// ---------------- Continuous loops (engines, crowd) ----------------
+function makeEngine(baseFreq, cutoff) {
+  const out = gainNode(0, sfxBus);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = cutoff;
+  lp.connect(out);
+  const a = ctx.createOscillator();
+  a.type = 'sawtooth';
+  a.frequency.value = baseFreq;
+  const b = ctx.createOscillator();
+  b.type = 'square';
+  b.frequency.value = baseFreq * 1.5;
+  const bg = gainNode(0.4, lp);
+  a.connect(lp);
+  b.connect(bg);
+  // Chugging: a slow oscillator wobbles the volume
+  const chug = ctx.createOscillator();
+  chug.frequency.value = baseFreq / 4;
+  const chugDepth = ctx.createGain();
+  chugDepth.gain.value = 0.35;
+  const tremolo = gainNode(0.65, out);
+  lp.disconnect();
+  lp.connect(tremolo);
+  chug.connect(chugDepth).connect(tremolo.gain);
+  a.start();
+  b.start();
+  chug.start();
+  return { out, a, b, chug };
+}
+
+function makeCrowd() {
+  const out = gainNode(0, sfxBus);
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const f = ctx.createBiquadFilter();
+  f.type = 'bandpass';
+  f.frequency.value = 900;
+  f.Q.value = 0.6;
+  src.connect(f).connect(out);
+  src.start();
+  return { out };
+}
+
+const ramp = (param, value, time = 0.15) => param.setTargetAtTime(value, now(), time);
+
+// ---------------- Public API ----------------
+export function init() {
+  if (ctx) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  ctx = new AC();
+  master = gainNode(0.8, ctx.destination);
+  musicBus = gainNode(0.32, master);
+  sfxBus = gainNode(0.9, master);
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const data = noiseBuf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  loops.mower = makeEngine(58, 520);
+  loops.car = makeEngine(46, 320);
+  loops.crowd = makeCrowd();
+  setInterval(musicTick, 100);
+  setInterval(ambientTick, 450);
+}
+
+export function toggleMute() {
+  if (!ctx) return muted;
+  muted = !muted;
+  ramp(master.gain, muted ? 0 : 0.8, 0.05);
+  return muted;
+}
+
+export function setMower(on, moving) {
+  if (!ctx) return;
+  ramp(loops.mower.out.gain, on ? (moving ? 0.2 : 0.13) : 0);
+  ramp(loops.mower.a.frequency, moving ? 66 : 58);
+  ramp(loops.mower.b.frequency, moving ? 99 : 87);
+}
+
+export function setCar(on, speed) {
+  if (!ctx) return;
+  const f = 44 + Math.abs(speed) * 5;
+  ramp(loops.car.out.gain, on ? 0.1 + Math.min(0.1, Math.abs(speed) * 0.006) : 0);
+  ramp(loops.car.a.frequency, f, 0.1);
+  ramp(loops.car.b.frequency, f * 1.5, 0.1);
+  ramp(loops.car.chug.frequency, f / 4, 0.1);
+}
+
+export function setAmbient(state) {
+  Object.assign(amb, state);
+  if (!ctx) return;
+  ramp(loops.crowd.out.gain, amb.tv && amb.inside ? 0.05 : 0, 0.5);
+  // Music is quieter outdoors at night and ducks under the TV.
+  ramp(musicBus.gain, amb.tv && amb.inside ? 0.16 : 0.32, 0.8);
+}
+
+function ambientTick() {
+  if (!ctx || ctx.state !== 'running' || amb.inside) return;
+  if (amb.night > 0.6) {
+    // Crickets: a quick trill of high chirps
+    if (Math.random() < 0.55) for (let i = 0; i < 4; i++) tone(4300 + Math.random() * 200, 0.03, { vol: 0.012, delay: i * 0.055 });
+  } else if (amb.night < 0.3 && Math.random() < 0.16) {
+    // Birds: two or three sliding whistles
+    const base = 2200 + Math.random() * 1400;
+    const n = 2 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < n; i++) tone(base, 0.09, { vol: 0.018, slideTo: base * (1.2 + Math.random() * 0.3), delay: i * 0.13 });
+  }
+}
+
+export const sfx = {
+  step: () => noise(0.06, { vol: 0.07, filter: 'lowpass', freq: 500 + Math.random() * 300 }),
+  click: () => tone(660, 0.05, { type: 'triangle', vol: 0.08 }),
+  open: () => { tone(520, 0.06, { type: 'triangle', vol: 0.08 }); tone(780, 0.08, { type: 'triangle', vol: 0.08, delay: 0.05 }); },
+  pop: () => tone(900, 0.07, { vol: 0.07, slideTo: 1500 }),
+  // Money leaving Ben's wallet: a cash register, then a sad little slide
+  buy: () => {
+    tone(1568, 0.12, { type: 'square', vol: 0.05 });
+    tone(2093, 0.3, { type: 'square', vol: 0.05, delay: 0.09 });
+    tone(392, 0.45, { type: 'triangle', vol: 0.09, slideTo: 196, delay: 0.42 });
+  },
+  crunch: () => { for (let i = 0; i < 3; i++) noise(0.05, { vol: 0.22, filter: 'highpass', freq: 1800 + Math.random() * 1500, delay: i * 0.06 }); },
+  gulp: () => tone(300, 0.14, { vol: 0.2, slideTo: 130 }),
+  ahh: () => noise(0.6, { vol: 0.06, filter: 'bandpass', freq: 1400, q: 0.8, slideTo: 700, attack: 0.08 }),
+  sputter: () => { for (let i = 0; i < 6; i++) noise(0.07, { vol: 0.2, filter: 'lowpass', freq: 300, delay: i * 0.085 + Math.random() * 0.02 }); },
+  rev: () => tone(40, 0.7, { type: 'sawtooth', vol: 0.18, slideTo: 95 }),
+  cut: () => noise(0.12, { vol: 0.08, filter: 'bandpass', freq: 3000, q: 0.7, slideTo: 1200 }),
+  cheer: () => {
+    noise(2.6, { vol: 0.28, filter: 'bandpass', freq: 700, q: 0.5, slideTo: 1500, attack: 0.5 });
+    tone(1900, 0.5, { vol: 0.05, slideTo: 2600, delay: 0.5 });
+    tone(2300, 0.4, { vol: 0.04, slideTo: 1800, delay: 1.2 });
+  },
+  // A woman says hi: a tense little stab
+  gasp: () => { tone(622, 0.35, { type: 'sawtooth', vol: 0.05 }); tone(659, 0.35, { type: 'sawtooth', vol: 0.05 }); },
+  panic: () => { for (let i = 0; i < 5; i++) tone(880 + i * 90, 0.09, { type: 'square', vol: 0.05, delay: i * 0.08 }); },
+  done: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.25, { type: 'triangle', vol: 0.1, delay: i * 0.1 })),
+  nag: () => { tone(440, 0.18, { type: 'square', vol: 0.05 }); tone(349, 0.3, { type: 'square', vol: 0.05, delay: 0.18 }); },
+  door: () => { noise(0.12, { vol: 0.12, filter: 'lowpass', freq: 400 }); tone(90, 0.12, { vol: 0.15, delay: 0.02 }); },
+  bump: () => { noise(0.25, { vol: 0.3, filter: 'lowpass', freq: 600 }); tone(70, 0.25, { vol: 0.3, slideTo: 40 }); },
+  gameOver: () => [392, 370, 349, 262].forEach((f, i) => tone(f, 0.5, { type: 'triangle', vol: 0.1, delay: i * 0.3 })),
+};

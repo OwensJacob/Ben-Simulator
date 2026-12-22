@@ -20,6 +20,7 @@ export function box(w, h, d, material, x = 0, y = 0, z = 0) {
   const geo = r > 0.004 ? new RoundedBoxGeometry(w, h, d, 3, r) : new THREE.BoxGeometry(w, h, d);
   const m = shadowed(new THREE.Mesh(geo, material));
   m.position.set(x, y, z);
+  m.userData.size = [w, h, d];
   return m;
 }
 

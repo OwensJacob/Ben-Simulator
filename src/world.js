@@ -91,9 +91,26 @@ const OFF_TEX = canvasTexture((x, w, h) => {
   x.fillText('SPORTS HIGHLIGHTS 24/7', w / 2, h / 2);
 }, 1024, 576);
 
+/**
+ * A four-sided roof whose eaves form an axis-aligned rectangle (halfW x halfD) at wallTop.
+ * The 45-degree turn is baked into the geometry first; scaling a rotated mesh would
+ * skew the base into a diamond that doesn't line up with the walls.
+ */
+function pyramidRoof(halfW, height, halfD, color, wallTop) {
+  const geo = new THREE.ConeGeometry(Math.SQRT2, 1, 4, 1);
+  geo.rotateY(Math.PI / 4);
+  geo.translate(0, 0.5, 0);
+  geo.scale(halfW, height, halfD);
+  const m = new THREE.Mesh(geo, mat(color, { flatShading: true }));
+  m.position.y = wallTop;
+  m.castShadow = true;
+  return m;
+}
+
 export function buildWorld(scene) {
   const W = {
     colliders: [],
+    slabs: [],
     walls: [],
     wallDecor: [],
     roof: null,
@@ -102,6 +119,18 @@ export function buildWorld(scene) {
     spots: {},
   };
   const add = (...objs) => { for (const o of objs) scene.add(o); return objs[0]; };
+  // Flat walkable slabs (road, sidewalks, floors). Characters stand on top of them.
+  const slab = (mesh) => {
+    const [width, height, depth] = mesh.userData.size;
+    const p = mesh.position;
+    W.slabs.push({ minX: p.x - width / 2, maxX: p.x + width / 2, minZ: p.z - depth / 2, maxZ: p.z + depth / 2, top: p.y + height / 2 });
+    return add(mesh);
+  };
+  W.groundAt = (x, z) => {
+    let y = 0;
+    for (const s of W.slabs) if (s.top > y && x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) y = s.top;
+    return y;
+  };
   const collide = (minX, maxX, minZ, maxZ) => W.colliders.push({ minX, maxX, minZ, maxZ });
   const solid = (mesh, w, d) => {
     collide(mesh.position.x - w / 2, mesh.position.x + w / 2, mesh.position.z - d / 2, mesh.position.z + d / 2);
@@ -126,22 +155,22 @@ export function buildWorld(scene) {
     t.anisotropy = 8;
     return t;
   };
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), mat(0xffffff, { map: noiseTex([98, 160, 74], 46, 90), roughness: 1 }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), mat(0xffffff, { map: noiseTex([98, 160, 74], 46, 1040), roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   add(ground);
 
   const asphalt = mat(0xffffff, { map: noiseTex([60, 60, 64], 26, 6), roughness: 0.95 });
   const concrete = mat(0xffffff, { map: noiseTex([186, 183, 175], 18, 4), roughness: 0.9 });
-  add(box(200, 0.04, 8, asphalt, 0, 0.02, 10));
+  slab(box(200, 0.04, 8, asphalt, 0, 0.02, 10));
   for (let x = -96; x < 100; x += 6) add(box(2.5, 0.05, 0.18, mat(0xf2c94c), x, 0.03, 10));
-  add(box(200, 0.1, 1.6, concrete, 0, 0.05, 5.2));
-  add(box(200, 0.1, 2, concrete, 0, 0.05, 15));
-  add(box(6, 0.05, 10.4, concrete, 15, 0.025, -0.8)); // driveway
-  add(box(2, 0.05, 10.4, concrete, 0, 0.025, -0.8)); // front walk
+  slab(box(200, 0.1, 1.6, concrete, 0, 0.05, 5.2));
+  slab(box(200, 0.1, 2, concrete, 0, 0.05, 15));
+  slab(box(6, 0.05, 10.4, concrete, 15, 0.025, -0.8)); // driveway
+  slab(box(2, 0.05, 10.4, concrete, 0, 0.025, -0.8)); // front walk
 
   // ---- Parents' house ----
-  add(box(20, 0.1, 14, mat(0xb08358), 0, 0.05, -13));
+  slab(box(20, 0.1, 14, mat(0xb08358), 0, 0.05, -13));
   const siding = mat(0xe8dcb5);
   const wall = (x1, z1, x2, z2) => {
     const t = 0.3;
@@ -175,12 +204,7 @@ export function buildWorld(scene) {
   W.wallDecor.push(add(box(2.4, 0.15, 0.4, mat(0xffffff), 0, 2.95, -5.8)));
 
   const roof = new THREE.Group();
-  const roofCone = new THREE.Mesh(new THREE.ConeGeometry(Math.SQRT2, 1, 4, 1), mat(0x7a3b2e, { flatShading: true }));
-  roofCone.rotation.y = Math.PI / 4;
-  roofCone.scale.set(11, 3.2, 8);
-  roofCone.position.y = 3 + 1.6;
-  roofCone.castShadow = true;
-  roof.add(roofCone, box(1, 2, 1, mat(0x8b4a3a), 6, 5, -15));
+  roof.add(pyramidRoof(11, 3.2, 8, 0x7a3b2e, 3), box(1, 2, 1, mat(0x8b4a3a), 6, 4.6, -2));
   roof.position.z = -13;
   add(roof);
   W.roof = roof;
@@ -209,7 +233,31 @@ export function buildWorld(scene) {
   add(chair);
   W.spots.pc = new THREE.Vector3(-5.4, 0, -18);
   add(box(3, 0.02, 2.2, mat(0x5b3f8c), -6.5, 0.11, -14)); // rug
-  for (let i = 0; i < 5; i++) add(box(0.5, 0.12, 0.4, mat([0x3d5a80, 0x8b2e2e, 0x34393d, 0xdedede, 0x2e6b3a][i]), -9 + i * 0.25, 0.16 + i * 0.07, -8 - (i % 2) * 0.3)); // laundry pile
+  // Laundry: a heap on the floor that Ben can carry to the shelf.
+  const clothColors = [0x3d5a80, 0x8b2e2e, 0x34393d, 0xdedede, 0x2e6b3a];
+  const clothes = (neat) => {
+    const g = new THREE.Group();
+    clothColors.forEach((c, i) => {
+      const item = neat
+        ? box(0.42, 0.07, 0.24, mat(c), 0, 0.035 + i * 0.075, 0)
+        : box(0.5, 0.12, 0.4, mat(c), -0.5 + i * 0.25, 0.06 + i * 0.07, (i % 2) * -0.3);
+      if (!neat) item.rotation.set((i % 3) * 0.15, i * 0.9, (i % 2) * 0.2);
+      g.add(item);
+    });
+    return g;
+  };
+  W.laundry = clothes(false);
+  W.laundry.position.set(-8.5, 0.1, -8);
+  add(W.laundry);
+  W.spots.laundry = new THREE.Vector3(-8.5, 0, -8.2);
+  W.carriedLaundry = clothes(false); // the armful Ben carries
+  W.carriedLaundry.scale.setScalar(0.6);
+  W.carriedLaundry.visible = false;
+  W.shelfClothes = clothes(true); // folded on the shelf afterwards
+  W.shelfClothes.position.set(-9.58, 0.97, -10.84);
+  W.shelfClothes.visible = false;
+  add(W.shelfClothes);
+  W.spots.shelf = new THREE.Vector3(-9, 0, -11);
   add(box(0.6, 1.8, 0.3, mat(0x4a3826), -9.6, 0.9, -11)); // shelf
   for (let i = 0; i < 3; i++) add(box(0.5, 0.03, 0.28, mat(0x4a3826), -9.6, 0.4 + i * 0.55, -10.84));
 
@@ -258,7 +306,7 @@ export function buildWorld(scene) {
   for (const [x, z] of [[5.6, -16.5], [7, -16.5], [5.6, -15.5], [7, -15.5]]) add(box(0.06, 0.75, 0.06, mat(0x6a4a2b), x, 0.37, z));
 
   const mom = makeHumanoid({ skin: 0xefc7a8, hair: 0xa9a9a9, shirt: 0x8a5aa8, pants: 0x4a4a5a, hairStyle: 'bun', dress: 0x6c4a86, eyes: 0x5a6e4a });
-  mom.group.position.set(7.8, 0, -14.2);
+  mom.group.position.set(7.8, 0.1, -14.2);
   mom.group.rotation.y = -Math.PI / 2;
   add(mom.group);
   W.mom = mom;
@@ -288,12 +336,15 @@ export function buildWorld(scene) {
   const bladeMats = [mat(0x3f7f2a), mat(0x5a9a35), mat(0x6f9a30)];
   const bladeGeo = new THREE.ConeGeometry(0.045, 1, 6);
   bladeGeo.translate(0, 0.5, 0);
-  const tileGeo = new THREE.BoxGeometry(1.95, 0.22, 1.95);
+  const tileGeo = new THREE.BoxGeometry(0.99, 0.22, 0.99);
   tileGeo.translate(0, 0.11, 0);
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (const x of [-9, -7, -5, -3, 3, 5, 7, 9]) {
-    for (const z of [-4, -2, 0, 2]) {
+  // 1 m tiles: two 8 x 8 lawns either side of the front walk (128 tiles).
+  const lawnX = [];
+  for (let i = 0; i < 8; i++) lawnX.push(-9.5 + i, 2.5 + i);
+  for (const x of lawnX) {
+    for (let z = -4.5; z <= 2.5; z += 1) {
       const tile = new THREE.Group();
       const base = new THREE.Mesh(tileGeo, tallGrass);
       base.receiveShadow = true;
@@ -301,14 +352,14 @@ export function buildWorld(scene) {
       // All blades of a tile are merged into one mesh to keep draw calls low.
       const blades = [];
       const o = new THREE.Object3D();
-      for (let i = 0; i < 36; i++) {
-        o.position.set((rnd() - 0.5) * 1.7, 0.15, (rnd() - 0.5) * 1.7);
+      for (let i = 0; i < 10; i++) {
+        o.position.set((rnd() - 0.5) * 0.9, 0.15, (rnd() - 0.5) * 0.9);
         o.scale.set(1, 0.22 + rnd() * 0.25, 1);
         o.rotation.set((rnd() - 0.5) * 0.4, rnd() * 3, (rnd() - 0.5) * 0.4);
         o.updateMatrix();
         blades.push(bladeGeo.clone().applyMatrix4(o.matrix));
       }
-      tile.add(new THREE.Mesh(mergeGeometries(blades), bladeMats[W.grass.length % 3]));
+      tile.add(new THREE.Mesh(mergeGeometries(blades), bladeMats[Math.floor(rnd() * 3)]));
       tile.position.set(x, 0, z);
       add(tile);
       W.grass.push({ mesh: tile, cut: false });
@@ -341,13 +392,11 @@ export function buildWorld(scene) {
   // ---- Neighbors ----
   for (const [x, color] of [[-34, 0xc9d6df], [34, 0xe3c9a8]]) {
     solid(box(14, 3.4, 11, mat(color), x, 1.7, -12), 14, 11);
-    const r = new THREE.Mesh(new THREE.ConeGeometry(Math.SQRT2, 1, 4, 1), mat(0x4d4d4d, { flatShading: true }));
-    r.rotation.y = Math.PI / 4;
-    r.scale.set(7.6, 3, 6.2);
-    r.position.set(x, 3.4 + 1.5, -12);
-    r.castShadow = true;
+    const r = pyramidRoof(7.6, 3, 6.2, 0x4d4d4d, 3.4);
+    r.position.x = x;
+    r.position.z = -12;
     add(r);
-    add(box(2, 0.05, 10, concrete, x, 0.025, 0));
+    slab(box(2, 0.05, 10, concrete, x, 0.025, 0));
   }
 
   // ---- Businesses across the street ----
@@ -360,11 +409,11 @@ export function buildWorld(scene) {
     add(s);
     add(box(2.2, 2.4, 0.1, mat(0x2b3440, { roughness: 0.2, metalness: 0.4 }), cx, 1.2, cz - d / 2 - 0.05));
     for (const off of [-w * 0.3, w * 0.3]) add(box(w * 0.22, 1.6, 0.08, mat(0x9cc6e0, { roughness: 0.1 }), cx + off, 1.6, cz - d / 2 - 0.05));
-    add(box(w + 6, 0.04, 3, asphalt, cx, 0.02, cz - d / 2 - 1.5));
+    slab(box(w + 6, 0.04, 3, asphalt, cx, 0.02, cz - d / 2 - 1.5));
   };
   shop({ cx: -50, cz: 25, w: 12, d: 10, h: 5, wallColor: 0xf2e4c9, accent: 0x702cb0, text: 'TACO BELL', fg: '#ffffff', icon: bellIcon });
   add(box(0.1, 1.2, 1.6, mat(0x9cc6e0), -43.95, 1.6, 25)); // drive-thru window
-  add(box(5, 0.04, 16, asphalt, -40.5, 0.02, 25)); // drive-thru lane
+  slab(box(5, 0.04, 16, asphalt, -40.5, 0.02, 25)); // drive-thru lane
   const dtSign = sign('DRIVE THRU →', '#702cb0', '#ffffff', 3, 0.7);
   dtSign.position.set(-40.5, 2.2, 16.6);
   dtSign.rotation.y = Math.PI;
