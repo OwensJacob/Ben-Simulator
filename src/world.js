@@ -928,6 +928,7 @@ export function buildWorld(scene) {
   const mailbox = (x, z, yaw = 0) => prop('mailbox', x, z, yaw);
   const PARK_COLORS = [0x8a1c1c, 0xd8d8d4, 0x2b2d31, 0x4b5f3a, 0x9aa3ab, 0x6e4a2a, 0x1f3f6e, 0xc9b98f];
   let parkedN = 0;
+  W.parkedCars = [];
   /** A parked car (static, lights off). `heading` 0 faces +Z. */
   const parkCar = (x, z, heading) => {
     const c = makeCar(PARK_COLORS[parkedN++ % PARK_COLORS.length], { parked: true });
@@ -937,6 +938,10 @@ export function buildWorld(scene) {
     const along = Math.abs(Math.sin(heading)) > 0.5;
     if (along) collide(x - 2.3, x + 2.3, z - 1, z + 1);
     else collide(x - 1, x + 1, z - 2.3, z + 2.3);
+    // Ben can climb on it: the collider stops pushing him once he is up there.
+    const parked = { pos: new THREE.Vector3(x, 0, z), heading };
+    W.colliders[W.colliders.length - 1].car = parked;
+    W.parkedCars.push(parked);
     reserved.push([x - 2.5, x + 2.5, z - 2.5, z + 2.5]);
   };
 

@@ -346,6 +346,9 @@ export function makeTraffic(scene, world, hooks, count = 14) {
           if (c.fuse <= 0) blowUp(c);
         }
         if (c.state === 'drive' || c.state === 'stall') this.drive(c, dt, ben);
+        // Last resort for a jam nothing else untangles: once nobody is watching, the stuck car is gone.
+        c.jamT = c.state === 'drive' && c.speed < 0.3 ? (c.jamT ?? 0) + dt : 0;
+        if (c.jamT > 30 && c.pos.distanceTo(camPos) > 70) { c.jamT = 0; this.respawn(c, camPos); }
         else if (c.state === 'air') {
           c.vel.y -= 22 * dt;
           c.pos.addScaledVector(c.vel, dt);
@@ -503,7 +506,9 @@ export function makeTraffic(scene, world, hooks, count = 14) {
         local(c, o.p, tmp);
         // While out in the other lane, the thing we are passing is on our right.
         if (o.parked && tmp.z > -6 && tmp.z < 9 && tmp.x > 0.6 && tmp.x < 6.5) besideParked = true;
-        if (tmp.z > 0 && tmp.z < 38 && tmp.x < -0.5 - c.shift * 0.5 && tmp.x > -2 * LANE - 2.4 + c.shift && !o.parked) oncoming = true;
+        // (A car sat still a way off, queueing on the far side of the same wreck, is not coming.)
+        const still = o.car && Math.abs(o.car.speed) < 0.8 && tmp.z > 11;
+        if (tmp.z > 0 && tmp.z < 38 && tmp.x < -0.5 - c.shift * 0.5 && tmp.x > -2 * LANE - 2.4 + c.shift && !o.parked && !still) oncoming = true;
         if (tmp.z < 0.5 || tmp.z > look) continue;
         if (Math.abs(tmp.x) > (o.person ? 1.6 : 2.3)) continue;
         // Pulling out round it: creep past instead of stopping dead.
@@ -522,13 +527,37 @@ export function makeTraffic(scene, world, hooks, count = 14) {
       const passing = c.shiftGoal > 0;
       if (!passing && c.stuckT > 1.2 && !oncoming && c.passCd <= 0) c.shiftGoal = 2 * LANE;
       else if (passing && !parkedAhead && !besideParked) c.shiftGoal = 0; // past it: back into lane
-      else if (passing && blocker && !blocker.parked && c.speed < 0.5) {
+      else if (passing && blocker?.parked && c.speed < 0.5) {
+        // Something stuck in the other lane as well: no way round. Tuck back in and shove instead.
+        c.shiftGoal = 0;
+        c.passCd = 10;
+        c.stuckT = 0;
+      } else if (passing && blocker && !blocker.parked && c.speed < 0.5) {
         // Someone is coming the other way: give up and tuck back in for a bit.
         c.shiftGoal = 0;
         c.passCd = 4;
         c.stuckT = 0;
       }
       c.shift += (c.shiftGoal - c.shift) * Math.min(1, dt * 1.5);
+      // Stuck behind a wreck or a dead car that nobody has come for and that can't be passed:
+      // nose up to it and shove it out of the lane, toward the kerb.
+      const w = blocker?.car;
+      const shovable = w && blocker.parked && (w.state === 'wreck' || w.state === 'stall') && !w.claimed && c.shiftGoal === 0;
+      if (shovable && c.speed < 1.5) c.shoveT = (c.shoveT ?? 0) + dt;
+      else if (!shovable) c.shoveT = 0;
+      if (shovable && c.shoveT > 3.5) {
+        local(c, w.pos, tmp);
+        goal = tmp.z > 5 ? 2.2 : 1.4;
+        if (tmp.z < 5.2) {
+          const r = rightOf(f);
+          w.pos.addScaledVector(f, Math.max(c.speed, 0.6) * dt).addScaledVector(r, 1.5 * dt);
+          w.heading += (tmp.x >= 0 ? 1 : -1) * 0.25 * dt; // it slews round as it goes
+          if (w.state === 'stall') w.speed = 0;
+          w.pos.y = world.groundAt(w.pos.x, w.pos.z) + (w.flipped ? 1.5 : 0);
+          if ((c.scrapeCd = (c.scrapeCd ?? 0) - dt) <= 0) { c.scrapeCd = 0.6 + Math.random() * 0.6; hooks.clank?.(w.pos); }
+          if (c.honkCd <= 0 && Math.random() < dt * 0.3) { c.honkCd = 4; hooks.honk?.(c.pos, 0.6); }
+        }
+      }
       // Two cars nose to nose (at a junction, or head-on): after a while one of them just goes.
       if (blocker?.car && c.speed < 0.3 && !blocker.parked && Math.cos(blocker.car.heading - c.heading) < 0.8) {
         c.waitT = (c.waitT ?? 0) + dt;
@@ -575,10 +604,10 @@ export function makeTraffic(scene, world, hooks, count = 14) {
     },
 
     /** Keep a person (radius r) out of every car. */
-    pushOut(p, r) {
+    pushOut(p, r, skip = null) {
       const q = new THREE.Vector3();
       for (const c of cars) {
-        if (c.state === 'air' || Math.abs(p.y - c.pos.y) > 1.6) continue;
+        if (c.state === 'air' || Math.abs(p.y - c.pos.y) > 1.6 || skip?.(c)) continue;
         local(c, p, q);
         const ox = 0.95 + r - Math.abs(q.x);
         const oz = 2.3 + r - Math.abs(q.z);

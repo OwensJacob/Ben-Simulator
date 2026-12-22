@@ -915,6 +915,16 @@ function cabinTop(z) {
   return 1.5 + 0.015 * Math.sin(((z + 1.0) / 1.3) * Math.PI);
 }
 
+/**
+ * How high a sedan's top is at a point in its own frame (side across, along nose-to-tail),
+ * for standing on: bonnet, roof or boot lid. 0 off the car.
+ */
+export function carRoofAt(side, along) {
+  if (Math.abs(along) > CAR_L || Math.abs(side) > carHalfW(along) * carEnd(along) - 0.08) return 0;
+  const lower = carTop(along);
+  return Math.abs(side) < 0.68 && along > -1.76 && along < 1.0 ? Math.max(lower, cabinTop(along)) : lower;
+}
+
 /** A ring loft: stations along z, each a closed ring from `ring(z, theta)`. */
 function loft(zs, segs, ring) {
   const pos = [];

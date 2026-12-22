@@ -16,7 +16,7 @@ import { readSave, writeSave, clearSave, loadOnNextStart, takeLoadFlag } from '.
 import { makeTownLights } from './lights.js';
 import { updateWind } from './wind.js';
 import { buildWorld, HOUSE } from './world.js';
-import { makeBen, animateWalk, animateRun, makeWeapon, makeRocket, makeBeerBottle, makeFood } from './models.js';
+import { makeBen, animateWalk, animateRun, makeWeapon, makeRocket, makeBeerBottle, makeFood, carRoofAt } from './models.js';
 import * as UI from './ui.js';
 import * as G from './game.js';
 import * as Audio from './audio.js';
@@ -207,7 +207,7 @@ const traffic = makeTraffic(scene, world, {
     const d = at.distanceTo(player.pos);
     if (d < 45) sfx.honk(1 - d / 50);
   },
-  clank: () => sfx.clank(),
+  clank: (at) => { if (!at || at.distanceTo(player.pos) < 40) sfx.clank(); }, // shoving a wreck: only heard nearby
   destroyed: () => {
     scored(10);
     S.carsWrecked = (S.carsWrecked ?? 0) + 1;
@@ -331,7 +331,7 @@ if (import.meta.env.DEV) window.__eggs = eggs;
 if (import.meta.env.DEV) window.__services = services;
 
 // Jumping (Space, on foot). Ben is not built for it.
-const JUMP_SPEED = 5.2;
+const JUMP_SPEED = 5.9; // about a metre: enough to get up on a car bonnet
 const GRAVITY = 17;
 let kneeGrumbleCd = 0;
 function jump() {
@@ -969,7 +969,7 @@ function swoon() {
       [0xff3d7f, 0xff6fa5, 0xffa0c4][i % 3], 1.4 + Math.random() * 0.8, 0.09 + Math.random() * 0.06, -0.25, true);
   }
 }
-if (import.meta.env.DEV) window.__ben = { loop: () => loop(), camera, renderer, scene, composer, PROPS, playWoW, S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, launch, explode, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
+if (import.meta.env.DEV) window.__ben = { loop: () => loop(), camera, renderer, scene, composer, PROPS, playWoW, S, player, car, world, ben, consume, enterCar, exitCar, dropCarried, launch, explode, updateOnFoot, setCam: (y, p, d) => { camYaw = y; camPitch = p; camDist = d; updateCamera.p = p; updateCamera.d = d; }, look: null };
 
 // ---------------- Input ----------------
 const keys = {};
@@ -1153,8 +1153,8 @@ function finishDrown(inCar) {
 }
 
 /** The parked sedan is solid: push a walker of radius `r` out of its body, whichever way it is facing. */
-function aroundCar(p, r) {
-  if (Math.abs(p.y - car.pos.y) > 1.2) return; // one of them is down the hole
+function aroundCar(p, r, skip = null) {
+  if (Math.abs(p.y - car.pos.y) > 1.2 || skip?.(car)) return; // one of them is down the hole, or he is on it
   const sin = Math.sin(car.heading);
   const cos = Math.cos(car.heading);
   const dx = p.x - car.pos.x;
@@ -1173,10 +1173,10 @@ function aroundCar(p, r) {
   p.z = car.pos.z - s * sin + a * cos;
 }
 
-function resolve(p, r) {
+function resolve(p, r, skip = null) {
   let hit = false;
   for (const c of world.colliders) {
-    if (c.off) continue;
+    if (c.off || (c.car && skip?.(c.car))) continue;
     const cx = Math.max(c.minX, Math.min(p.x, c.maxX));
     const cz = Math.max(c.minZ, Math.min(p.z, c.maxZ));
     const dx = p.x - cx;
@@ -1211,8 +1211,62 @@ let jogGrumbleCd = 0;
 /** A weapon is out and usable: Ben squares up to the crosshair. */
 const armed = () => !!player.weapon && !player.carrying && !player.anim && !(player.panic > 0);
 
+// ---------------- Standing on cars ----------------
+// Any car's bonnet, roof or boot is something to stand on. Ben rides along on moving ones.
+const STEP_UP = 0.3; // a car top this far above his feet still counts as underfoot
+function standable() {
+  const list = world.parkedCars.slice();
+  if (!player.inCar) list.push(car);
+  for (const c of traffic.cars) if (c.state !== 'air' && !c.flipped) list.push(c);
+  return list;
+}
+/** Height of a car's top under (x, z), or -Infinity off it. `edge` clamps the point onto the car. */
+function carTopAt(c, x, z, edge = false) {
+  const s = Math.sin(c.heading);
+  const k = Math.cos(c.heading);
+  const dx = x - c.pos.x;
+  const dz = z - c.pos.z;
+  let side = dx * k - dz * s;
+  let along = dx * s + dz * k;
+  if (edge) {
+    side = THREE.MathUtils.clamp(side, -0.82, 0.82);
+    along = THREE.MathUtils.clamp(along, -2.0, 2.0);
+  }
+  const h = carRoofAt(side, along);
+  return h > 0 ? c.pos.y + h : -Infinity;
+}
+function floorUnder(x, z, feet) {
+  let floor = world.groundAt(x, z);
+  let on = null;
+  for (const c of standable()) {
+    const t = carTopAt(c, x, z);
+    if (t > floor && feet >= t - STEP_UP) { floor = t; on = c; }
+  }
+  return { floor, on };
+}
+/** Where Ben stands on the car he is riding, in its own frame, so he moves with it. */
+function rideLocal(c) {
+  const s = Math.sin(c.heading);
+  const k = Math.cos(c.heading);
+  const dx = player.pos.x - c.pos.x;
+  const dz = player.pos.z - c.pos.z;
+  return { c, side: dx * k - dz * s, along: dx * s + dz * k, heading: c.heading, x: player.pos.x, z: player.pos.z };
+}
+
 function updateOnFoot(dt) {
   if (player.anim) return player.anim.update(dt);
+  // Riding on a car: it carries him (and turns him) as it moves.
+  const ride = player.ride;
+  // (Only if he is still where the ride left him: getting out of the sedan or loading moves him.)
+  const stillThere = ride && Math.hypot(player.pos.x - ride.x, player.pos.z - ride.z) < 0.05;
+  if (stillThere && (ride.c === car ? !player.inCar : ride.c.state !== 'air') && player.air <= 0) {
+    const c = ride.c;
+    const s = Math.sin(c.heading);
+    const k = Math.cos(c.heading);
+    player.pos.x = c.pos.x + ride.side * k + ride.along * s;
+    player.pos.z = c.pos.z - ride.side * s + ride.along * k;
+    player.heading += c.heading - ride.heading;
+  }
   const fwd = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
   const right = new THREE.Vector3(Math.cos(camYaw), 0, -Math.sin(camYaw));
   const dir = new THREE.Vector3();
@@ -1254,13 +1308,28 @@ function updateOnFoot(dt) {
   if (armed()) player.heading = angleLerp(player.heading, camYaw + Math.PI, Math.min(1, dt * 18));
   player.moving = moving;
   if (moving) props.hit(player.pos, 0.4, _v.copy(dir).multiplyScalar(speed), true, 5);
-  resolve(player.pos, 0.4);
-  aroundCar(player.pos, 0.4);
-  traffic.pushOut(player.pos, 0.4);
+  // Cars stop pushing him away once his feet are up level with their tops.
+  const feet = player.pos.y + player.air;
+  const onTop = (c) => feet >= carTopAt(c, player.pos.x, player.pos.z, true) - STEP_UP;
+  resolve(player.pos, 0.4, onTop);
+  aroundCar(player.pos, 0.4, onTop);
+  traffic.pushOut(player.pos, 0.4, onTop);
   services.pushOut(player.pos, 0.4);
   atEdge(player.pos, dt);
   drownCheck(player.pos, false);
-  player.pos.y = THREE.MathUtils.lerp(player.pos.y, world.groundAt(player.pos.x, player.pos.z), Math.min(1, dt * 18)); // step up onto curbs
+  const under = floorUnder(player.pos.x, player.pos.z, feet);
+  if (player.air > 0) {
+    // In the air: keep his height, measured from whatever is under him now.
+    player.air = feet - under.floor;
+    player.pos.y = under.floor;
+    if (player.air <= 0) player.air = 0.0001; // lands below
+  } else if (under.floor < player.pos.y - 0.35) {
+    // Walked off the edge of a car: fall.
+    player.air = player.pos.y - under.floor;
+    player.vy = 0;
+    player.pos.y = under.floor;
+  } else player.pos.y = THREE.MathUtils.lerp(player.pos.y, under.floor, Math.min(1, dt * 18)); // step up onto curbs
+  player.ride = under.on && player.air <= 0 ? rideLocal(under.on) : null;
   animateWalk(ben, player.walkT, moving ? 1 : 0);
   if (player.run > 0.01) animateRun(ben, player.walkT, player.run, player.flail);
   else ben.head.rotation.x = 0;
