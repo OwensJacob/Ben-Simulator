@@ -761,3 +761,78 @@ export function makeFood(kind) {
   }
   return g;
 }
+
+/**
+ * Ben's gaming PC: a black mid-tower with a glass side panel (+X), three RGB intake fans on the
+ * front (+Z), and lit components inside. Origin is the bottom centre. `rgb` lists the materials
+ * that cycle colour.
+ */
+export function makeGamingPC() {
+  const g = new THREE.Group();
+  const W = 0.22;
+  const H = 0.48;
+  const D = 0.46;
+  const steel = mat(0x15161a, { roughness: 0.45, metalness: 0.6 });
+  const dark = mat(0x0b0c0f, { roughness: 0.7 });
+  const rgb = [];
+  const glow = (intensity = 2.2) => {
+    const m = mat(0x111111, { emissive: 0xff2bd6, emissiveIntensity: intensity, roughness: 0.4 });
+    rgb.push(m);
+    return m;
+  };
+  const put = (mesh) => { g.add(mesh); return mesh; };
+
+  // Chassis: a frame open on the +X side, so the glass shows the inside.
+  put(box(W, 0.02, D, steel, 0, 0.03, 0)); // floor
+  put(box(W, 0.02, D, steel, 0, H, 0)); // top
+  put(box(0.015, H - 0.02, D, steel, -W / 2 + 0.008, H / 2 + 0.015, 0)); // far side (motherboard tray)
+  put(box(W, H - 0.02, 0.015, steel, 0, H / 2 + 0.015, -D / 2 + 0.008)); // back
+  put(box(W, H - 0.02, 0.02, dark, 0, H / 2 + 0.015, D / 2 - 0.01)); // front panel
+  for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) put(cyl(0.018, 0.018, 0.02, dark, x * 0.08, 0.01, z * 0.18, 16)); // feet
+  // Top vent slots and the power button
+  for (let i = 0; i < 6; i++) put(box(W * 0.7, 0.004, 0.012, dark, 0, H + 0.011, -0.14 + i * 0.045));
+  put(cyl(0.012, 0.012, 0.006, glow(1.5), 0.06, H + 0.013, 0.19, 20));
+
+  // Front: three RGB ring fans behind a mesh.
+  for (let i = 0; i < 3; i++) {
+    const y = 0.11 + i * 0.135;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.007, 10, 40), glow());
+    ring.position.set(0, y, D / 2 + 0.002);
+    put(ring);
+    const hub = cyl(0.016, 0.016, 0.006, dark, 0, y, D / 2 + 0.002, 20);
+    hub.rotation.x = Math.PI / 2;
+    put(hub);
+    for (let b = 0; b < 7; b++) {
+      const blade = box(0.012, 0.04, 0.003, mat(0x2a2c33, { roughness: 0.5 }), 0, 0, 0);
+      const a = (b / 7) * Math.PI * 2;
+      blade.position.set(Math.sin(a) * 0.03, y + Math.cos(a) * 0.03, D / 2 + 0.001);
+      blade.rotation.z = -a + 0.5;
+      put(blade);
+    }
+  }
+
+  // Inside, seen through the glass: motherboard, CPU cooler, RAM, graphics card, power supply shroud.
+  const board = put(box(0.006, 0.3, 0.3, mat(0x16241c, { roughness: 0.6 }), -W / 2 + 0.02, 0.3, -0.04));
+  board.castShadow = false;
+  const cooler = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.009, 10, 36), glow());
+  cooler.rotation.y = Math.PI / 2;
+  cooler.position.set(-W / 2 + 0.06, 0.36, -0.07);
+  put(cooler);
+  put(box(0.05, 0.07, 0.07, dark, -W / 2 + 0.045, 0.36, -0.07)); // pump block
+  for (let i = 0; i < 4; i++) {
+    put(box(0.035, 0.11, 0.006, dark, -W / 2 + 0.04, 0.36, 0.015 + i * 0.014)); // RAM sticks
+    put(box(0.036, 0.008, 0.007, glow(), -W / 2 + 0.04, 0.418, 0.015 + i * 0.014)); // their light bars
+  }
+  put(box(0.12, 0.045, 0.28, mat(0x1d1f25, { roughness: 0.4, metalness: 0.5 }), -W / 2 + 0.085, 0.23, -0.04)); // graphics card
+  put(box(0.004, 0.012, 0.24, glow(), -W / 2 + 0.147, 0.245, -0.04)); // its light strip
+  put(box(W - 0.03, 0.09, D - 0.03, dark, 0, 0.085, 0)); // power supply shroud
+  put(box(0.004, 0.006, D - 0.06, glow(1.6), W / 2 - 0.016, 0.133, 0)); // light strip along the shroud
+  const rear = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.006, 10, 36), glow());
+  rear.position.set(0, 0.36, -D / 2 + 0.02);
+  put(rear);
+
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x1a2028, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.28, clearcoat: 1 });
+  const pane = put(box(0.006, H - 0.04, D - 0.02, glass, W / 2 - 0.003, H / 2 + 0.015, 0));
+  pane.castShadow = false;
+  return { group: g, rgb };
+}

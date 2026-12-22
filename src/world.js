@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  mat, box, cyl, makeHumanoid, makeCar, makeMower, makeTrashBag, makeTree,
+  mat, box, cyl, makeGamingPC, makeHumanoid, makeCar, makeMower, makeTrashBag, makeTree,
 } from './models.js';
 import { pbr, worldUV } from './textures.js';
 
@@ -235,7 +235,12 @@ export function buildWorld(scene) {
   const m2 = add(box(0.8, 0.5, 0.05, screen, -4.5, 1.17, -19.45));
   m2.rotation.y = -0.35;
   add(box(0.08, 0.3, 0.08, mat(0x111111), -5.5, 0.95, -19.6));
-  add(box(0.25, 0.55, 0.5, mat(0x111111, { emissive: 0xff2bd6, emissiveIntensity: 0.5 }), -6.85, 1.1, -19.3));
+  // The gaming PC sits on the left end of the desk, glass side toward the monitors.
+  const pc = makeGamingPC();
+  pc.group.position.set(-6.22, 0.82, -19.32);
+  add(pc.group);
+  const pcHue = new THREE.Color();
+  W.tickPC = (t) => pc.rgb.forEach((m, i) => m.emissive.copy(pcHue.setHSL((t * 0.08 + i * 0.07) % 1, 1, 0.5)));
   add(box(0.7, 0.03, 0.22, mat(0x333333, { emissive: 0x00ffaa, emissiveIntensity: 0.4 }), -5.4, 0.835, -19.0));
   const chairMat = pbr('fabric', { color: 0xc42a33 });
   const chair = new THREE.Group();
@@ -267,12 +272,13 @@ export function buildWorld(scene) {
   W.carriedLaundry.scale.setScalar(0.6);
   W.carriedLaundry.visible = false;
   W.shelfClothes = clothes(true); // folded on the shelf afterwards
-  W.shelfClothes.position.set(-9.58, 0.97, -15.04);
+  W.shelfClothes.position.set(-9.54, 0.97, -15.2);
+  W.shelfClothes.rotation.y = Math.PI / 2;
   W.shelfClothes.visible = false;
   add(W.shelfClothes);
   W.spots.shelf = new THREE.Vector3(-9, 0, -15.2);
-  add(box(0.6, 1.8, 0.3, woodDark, -9.6, 0.9, -15.2)); // shelf
-  for (let i = 0; i < 3; i++) add(box(0.5, 0.03, 0.28, woodDark, -9.6, 0.4 + i * 0.55, -15.04));
+  add(box(0.3, 1.8, 0.6, woodDark, -9.7, 0.9, -15.2)); // shelf, back flat against the wall and facing into the room
+  for (let i = 0; i < 3; i++) add(box(0.28, 0.03, 0.5, woodDark, -9.54, 0.4 + i * 0.55, -15.2));
 
   // ---- Bathroom (x -10..-6, z -12..-6) ----
   slab(box(3.7, 0.02, 5.7, pbr('tile'), -8, 0.11, -9));

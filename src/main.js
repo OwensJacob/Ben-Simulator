@@ -706,6 +706,9 @@ let camDist = 10;
 let dragging = false;
 renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; renderer.domElement.setPointerCapture(e.pointerId); });
 renderer.domElement.addEventListener('pointerup', () => { dragging = false; });
+for (const type of ['pointercancel', 'lostpointercapture']) renderer.domElement.addEventListener(type, () => { dragging = false; });
+// No browser right-click menu: it steals the mouse mid-drag and leaves keys stuck down.
+window.addEventListener('contextmenu', (e) => e.preventDefault());
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (!dragging) return;
   camYaw -= e.movementX * 0.006 * settings.sensitivity;
@@ -1063,6 +1066,7 @@ function loop() {
     Audio.setAmbient({ night: nightAmt, inside: isInside, tv: G.footballOn() });
     UI.updateHUD(S, G.hudInfo(player));
   }
+  world.tickPC(clock.elapsedTime);
   if (settings.effects) composer.render();
   else renderer.render(scene, camera);
 }
